@@ -72,6 +72,21 @@ PDF → classificar o formato → extrair (IA / OCR) → validar (regras)
 - **Regra de ouro:** nenhum preço entra na base sem saber de onde veio — cada
   linha guarda a página e a fonte.
 
+## Para além do PDF de exemplo
+
+O protótipo acima resolve o PDF de exemplo. O desenho prevê dois pontos a
+mais, que valem para qualquer fornecedor:
+
+- **Lê qualquer arquivo.** PDF, planilha, CSV, imagem ou Word: a IA
+  identifica o tipo e o formato, e extrai do mesmo jeito. Não precisa pedir
+  ao fornecedor para mandar num formato específico.
+- **Correspondência de produtos.** O mesmo produto vem descrito de jeitos
+  diferentes em cada fornecedor ("Sofá 3 lugares", "Sofa 3 lug.", "Sofá de 3
+  lugares"). A IA reconhece a similaridade e aponta para o mesmo produto do
+  cadastro — sem duplicar e sem publicar o preço no produto errado. Descrições
+  com similaridade baixa vão para a conferência humana, como as outras
+  exceções.
+
 ## Como rodar
 
 ```bash
