@@ -88,11 +88,24 @@ def cmd_publicar(args):
         return 2
     conn = conectar(args.base)
     try:
+        # métrica da tabela: o recebimento é aproximado pela data da
+        # planilha (quando o processar a escreveu); o tempo é até agora
+        from . import metricas as mod_metricas
+        from datetime import datetime
+        mtime = Path(args.planilha).stat().st_mtime
+        inicio = datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')
+        metrica = {
+            'tempo_seg': mod_metricas.tempo_desde(inicio),
+            'n_linhas': len(linhas),
+            'n_automaticas': sum(1 for ln in linhas if not ln.flags),
+            'n_excecoes': len(excecoes),
+            'n_rejeitadas': len(rejeitadas),
+        }
         pub = publicar_linhas(
             aprovadas, conn, arquivo_origem=str(args.planilha),
             criado_por=args.por, exportar_para=args.exportar,
             api_endpoint=args.api, api_token=args.api_token,
-            arquivo_jsonl=args.auditoria)
+            arquivo_jsonl=args.auditoria, metrica=metrica)
         print(f'Publicado: versão {pub.versao} com {pub.n_linhas} preços '
               f'na base {args.base}')
         for exp in pub.exportacoes:
@@ -144,6 +157,50 @@ def cmd_historico(args):
                       f"R$ {atual['preco']} (versão {atual['versao']})")
             else:
                 print(f'Sem preço vigente para {codigo}.')
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_servir(args):
+    from .web import servir as servir_web
+    servir_web(porta=args.porta, base=args.base, diretorio=args.diretorio,
+               erp_endpoint=args.erp, erp_token=args.erp_token)
+    return 0
+
+
+def cmd_erp(args):
+    from .erp import servir as servir_erp
+    servir_erp(porta=args.porta, base=args.base)
+    return 0
+
+
+def cmd_metricas(args):
+    from . import metricas as mod_metricas
+    conn = conectar(args.base)
+    try:
+        res = mod_metricas.resumo(conn)
+        if not res['n_tabelas']:
+            print('Nenhuma tabela publicada ainda — sem métricas.')
+            return 0
+        print(f"Tabelas publicadas: {res['n_tabelas']}")
+        print(f"Linhas de preço: {res['linhas']} "
+              f"({res['pct_automaticas']:.0f}% automáticas, sem conferência)")
+        print(f"Exceções: {res['excecoes']} "
+              f"({res['excecoes_por_tabela']:.1f} por tabela)")
+        print(f"Preços publicados: {res['publicadas']} | "
+              f"rejeitados na revisão: {res['rejeitadas']}")
+        print(f"Tempo médio do recebimento à publicação: "
+              f"{res['tempo_medio_min']:.1f} min")
+        print()
+        print(f"{'Quando':<19}  {'Versão':>6}  {'Tempo':>7}  "
+              f"{'Linhas':>6}  {'Autom.':>6}  {'Exc.':>4}  {'Public.':>7}")
+        for m in mod_metricas.listar(conn):
+            tempo = (f"{m['tempo_seg'] / 60:.1f} min"
+                     if m['tempo_seg'] is not None else '-')
+            print(f"{m['quando']:<19}  {m['versao']:>6}  {tempo:>7}  "
+                  f"{m['n_linhas'] or 0:>6}  {m['n_automaticas'] or 0:>6}  "
+                  f"{m['n_excecoes'] or 0:>4}  {m['n_publicadas'] or 0:>7}")
     finally:
         conn.close()
     return 0
@@ -205,6 +262,26 @@ def build_parser():
     ph.add_argument('--base', default='precos.db', help='base SQLite')
     ph.add_argument('--preco', help='consulta preço vigente: CODIGO ou CODIGO:variação')
     ph.set_defaults(func=cmd_historico)
+
+    pm = sub.add_parser('metricas', help='métricas: tempo, % automática, exceções')
+    pm.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
+    pm.set_defaults(func=cmd_metricas)
+
+    ps = sub.add_parser('servir', help='interface web de conferência (localhost)')
+    ps.add_argument('--porta', type=int, default=8000, help='porta (padrão: 8000)')
+    ps.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
+    ps.add_argument('--diretorio', default=None,
+                    help='diretório de trabalho dos uploads (padrão: temporário)')
+    ps.add_argument('--erp', default=None,
+                    help='endpoint do ERP de demonstração para a publicação '
+                         '(ex.: http://127.0.0.1:9000/api/precos)')
+    ps.add_argument('--erp-token', default=None, help='token Bearer para o ERP')
+    ps.set_defaults(func=cmd_servir)
+
+    pe = sub.add_parser('erp', help='ERP de demonstração (localhost)')
+    pe.add_argument('--porta', type=int, default=9000, help='porta (padrão: 9000)')
+    pe.add_argument('--base', default='erp.db', help='base SQLite do ERP (padrão: erp.db)')
+    pe.set_defaults(func=cmd_erp)
 
     pc = sub.add_parser('catalogo', help='lista o catálogo interno de produtos')
     pc.add_argument('--arquivo', help='catálogo JSON (padrão: o de exemplo)')

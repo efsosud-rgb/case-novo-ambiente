@@ -42,6 +42,20 @@ CREATE TABLE IF NOT EXISTS auditoria (
     detalhe TEXT,
     versao INTEGER
 );
+CREATE TABLE IF NOT EXISTS metricas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quando TEXT NOT NULL,
+    versao INTEGER NOT NULL,
+    arquivo_origem TEXT,
+    fornecedor TEXT,
+    tabela_n TEXT,
+    tempo_seg REAL,
+    n_linhas INTEGER,
+    n_automaticas INTEGER,
+    n_excecoes INTEGER,
+    n_publicadas INTEGER,
+    n_rejeitadas INTEGER
+);
 CREATE INDEX IF NOT EXISTS idx_precos_codigo ON precos(codigo, variacao, versao);
 """
 

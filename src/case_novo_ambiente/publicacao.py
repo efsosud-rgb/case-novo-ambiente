@@ -17,6 +17,7 @@ import urllib.error
 from pathlib import Path
 
 from . import auditoria as mod_auditoria
+from . import metricas as mod_metricas
 from .base_precos import publicar_versao
 from .modelos import Publicacao
 
@@ -59,13 +60,18 @@ def post_para_api(linhas, endpoint, token=None, timeout=30):
 
 def publicar(linhas_aprovadas, conn, arquivo_origem='', tabela_n='',
              fornecedor='', criado_por='', exportar_para=None,
-             api_endpoint=None, api_token=None, arquivo_jsonl=None):
+             api_endpoint=None, api_token=None, arquivo_jsonl=None,
+             metrica=None):
     """Publica as linhas aprovadas. Devolve um ``Publicacao``.
 
     ``exportar_para`` é um diretório (gera ``publicacao-v<N>.json`` e
     ``publicacao-v<N>.csv``). ``api_endpoint`` dispara o POST para o ERP;
     se ele falhar, a publicação local NÃO é desfeita — o erro é registrado
     na auditoria e devolvido no objeto (campo ``exportacoes`` com o erro).
+    ``metrica`` é um dict opcional com o contexto da tabela
+    (tempo_seg, n_linhas, n_excecoes, n_rejeitadas); sem ele, a métrica
+    é registrada com o que a publicação sabe (n_publicadas e
+    n_automaticas das linhas aprovadas sem ressalva).
     """
     versao = publicar_versao(conn, linhas_aprovadas,
                              arquivo_origem=arquivo_origem, tabela_n=tabela_n,
@@ -78,6 +84,18 @@ def publicar(linhas_aprovadas, conn, arquivo_origem='', tabela_n='',
         f'Versão {versao}: {len(linhas_aprovadas)} preços publicados '
         f'(tabela {tabela_n or "-"}, origem {arquivo_origem or "-"}).',
         quem=criado_por, versao=versao, arquivo_jsonl=arquivo_jsonl)
+    met = dict(metrica or {})
+    mod_metricas.registrar(
+        conn, versao, arquivo_origem=arquivo_origem, fornecedor=fornecedor,
+        tabela_n=tabela_n,
+        tempo_seg=met.get('tempo_seg'),
+        n_linhas=met.get('n_linhas', len(linhas_aprovadas)),
+        n_automaticas=met.get(
+            'n_automaticas',
+            sum(1 for ln in linhas_aprovadas if not ln.flags)),
+        n_excecoes=met.get('n_excecoes', 0),
+        n_publicadas=len(linhas_aprovadas),
+        n_rejeitadas=met.get('n_rejeitadas', 0))
     if exportar_para:
         dest = Path(exportar_para)
         dest.mkdir(parents=True, exist_ok=True)

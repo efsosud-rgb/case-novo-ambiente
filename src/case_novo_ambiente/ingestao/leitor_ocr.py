@@ -35,6 +35,8 @@ def ocr_imagem(caminho_imagem):
                 'text': text,
                 'x': round(sum(xs) / len(xs), 1),
                 'y': round(sum(ys) / len(ys), 1),
+                'x0': round(min(xs), 1), 'x1': round(max(xs), 1),
+                'y0': round(min(ys), 1), 'y1': round(max(ys), 1),
                 'conf': round(float(conf), 2),
             })
         if tokens:
@@ -54,9 +56,12 @@ def ocr_imagem(caminho_imagem):
                 partes = ln.split('\t')
                 if len(partes) == 12 and partes[11].strip():
                     try:
-                        x = float(partes[6]) + float(partes[8]) / 2
-                        y = float(partes[7]) + float(partes[9]) / 2
-                        tokens.append({'text': partes[11].strip(), 'x': x, 'y': y,
+                        x0 = float(partes[6]); y0 = float(partes[7])
+                        w = float(partes[8]); h = float(partes[9])
+                        tokens.append({'text': partes[11].strip(),
+                                       'x': x0 + w / 2, 'y': y0 + h / 2,
+                                       'x0': x0, 'x1': x0 + w,
+                                       'y0': y0, 'y1': y0 + h,
                                        'conf': float(partes[10]) / 100.0})
                     except ValueError:
                         continue

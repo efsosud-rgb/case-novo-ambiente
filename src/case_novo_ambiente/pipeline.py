@@ -23,7 +23,7 @@ from .ingestao.leitor_pdf import texto_da_pagina
 from .modelos import Excecao, LinhaPreco, Tabela
 from .parsers.parser_grade import EstadoGrade, extrai_grade
 from .parsers.parser_lista import extrai_lista_livre
-from .parsers.parser_ocr import extrai_lancamentos_ocr
+from .parsers.parser_ocr import extrai_precos_ocr
 from .parsers.parser_planilha import linhas_de_tabela
 from .util import FORNECEDOR, TABELA_N, VIGENCIA, GRADES, fmt_brl
 
@@ -119,7 +119,7 @@ def _processar_pdf(caminho, catalogo=None):
         elif layout == LAYOUT_IMAGEM:
             tokens, metodo = ocr_pagina_pdf(doc, pi)
             if tokens:
-                lancamentos += extrai_lancamentos_ocr(tokens)
+                lancamentos += extrai_precos_ocr(tokens, pagina=num)
                 excecoes.append(Excecao(
                     tipo='Página em imagem (OCR)',
                     onde=f'Lançamentos 2027 (p. {num})',
@@ -188,10 +188,10 @@ def _processar_tabela(caminho, tipo, catalogo=None):
 
 
 def _processar_imagem(caminho, catalogo=None):
-    """Pipeline de imagem solta: OCR -> parser de OCR."""
+    """Pipeline de imagem solta: OCR -> parser de OCR genérico."""
     from .ingestao.leitor_imagem import ler_imagem
     tokens = ler_imagem(caminho)
-    lancamentos = extrai_lancamentos_ocr(tokens)
+    lancamentos = extrai_precos_ocr(tokens)
     excecoes = [Excecao(
         tipo='Imagem lida por OCR',
         onde=Path(caminho).name,
