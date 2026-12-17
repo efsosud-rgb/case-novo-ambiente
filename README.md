@@ -56,12 +56,19 @@ impressos nas páginas anteriores — o protótipo aplica a correção e registr
 ```
 PDF → classificar o formato → extrair (IA / OCR) → validar (regras)
 → conferir (humano, só as exceções) → base de preços aprovada
+→ publicar no sistema (ERP) — sem redigitar
 ```
 
 - **IA:** classificação do layout, extração (texto e OCR), normalização e
   detecção de anomalias.
 - **Humano:** decide as exceções, valida correções e descontinuações, e o
   feedback treina o sistema para a próxima tabela.
+- **Publicação:** depois de aprovada, a base entra no sistema sozinha — API /
+  integração direta (preferência), importação de arquivo, RPA como último
+  recurso. Só entra o que foi aprovado, com trilha de auditoria (quem,
+  quando, qual versão da tabela) e reversão por versão. O protótipo cobre até
+  a base aprovada (planilha); a publicação no ERP é o passo seguinte da
+  integração, usando a mesma base, sem redigitação.
 - **Regra de ouro:** nenhum preço entra na base sem saber de onde veio — cada
   linha guarda a página e a fonte.
 
