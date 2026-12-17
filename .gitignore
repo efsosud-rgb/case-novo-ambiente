@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Saídas do fluxo de demonstração
+*.db
+*.db-journal
+tabela.xlsx
+de_xlsx.xlsx
+de_csv.xlsx
+revisao.json
+exports/
+auditoria.jsonl
+
+# Sistema
+.DS_Store

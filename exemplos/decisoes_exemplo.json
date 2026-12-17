@@ -1,0 +1,7 @@
+{"decisoes": [
+  {"chave": "JAT-02|Grade 2 — Bouclé e chenille|04/01/2027", "decisao": "corrigir", "preco_corrigido": 13890.0, "por": "eric", "observacao": "Confirmado com o fornecedor: dígito faltando."},
+  {"chave": "CAM-01|Grade 4 — Linho puro|04/01/2027", "decisao": "rejeitar", "por": "eric", "observacao": "Aguardando preço do fornecedor."},
+  {"chave": "IPE-01|Couro — Couro natural semianilina|04/01/2027", "decisao": "rejeitar", "por": "eric", "observacao": "Sob consulta."},
+  {"chave": "ARD-160|Laca colorida|04/01/2027", "decisao": "rejeitar", "por": "eric", "observacao": "Sem preço no original."},
+  {"chave": "JUC-01|Grade 4 — Linho puro|04/01/2027", "decisao": "rejeitar", "por": "eric", "observacao": "Sem preço no original."}
+]}

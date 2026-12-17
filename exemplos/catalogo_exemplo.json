@@ -1,0 +1,311 @@
+{
+  "JAT-01": {
+    "nome": "Sofá Jatobá",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "2 lugares"
+    ],
+    "descricoes_conhecidas": [
+      "Sofá Jatobá 3 lugares",
+      "Sofa Jatoba 3 lug",
+      "Sofá de 3 lugares Jatobá"
+    ]
+  },
+  "JAT-02": {
+    "nome": "Sofá Jatobá",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "3 lugares"
+    ]
+  },
+  "JAT-03": {
+    "nome": "Sofá Jatobá",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "3 lugares com chaise"
+    ]
+  },
+  "CAM-01": {
+    "nome": "Poltrona Cambará",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Única"
+    ],
+    "descricoes_conhecidas": [
+      "Poltrona Cambara",
+      "Poltrona Cambará"
+    ]
+  },
+  "ING-01": {
+    "nome": "Poltrona Ingá",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Com braços"
+    ]
+  },
+  "ING-02": {
+    "nome": "Poltrona Ingá",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Sem braços"
+    ]
+  },
+  "ARO-01": {
+    "nome": "Chaise Aroeira",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Única"
+    ]
+  },
+  "IPE-01": {
+    "nome": "Sofá Ipê",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Módulo de canto"
+    ]
+  },
+  "IPE-02": {
+    "nome": "Sofá Ipê",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Módulo central"
+    ]
+  },
+  "IPE-03": {
+    "nome": "Sofá Ipê",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Módulo chaise"
+    ]
+  },
+  "IPE-04": {
+    "nome": "Sofá Ipê",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Pufe do módulo"
+    ]
+  },
+  "PER-01": {
+    "nome": "Sofá Peroba",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "2 lugares"
+    ]
+  },
+  "PER-02": {
+    "nome": "Sofá Peroba",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "3 lugares"
+    ]
+  },
+  "SEI-01": {
+    "nome": "Pufe Seixo",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Redondo Ø 50"
+    ]
+  },
+  "SEI-02": {
+    "nome": "Pufe Seixo",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Redondo Ø 70 · cliente (COM): ver as condições na"
+    ]
+  },
+  "BAS-180": {
+    "nome": "Mesa de jantar Basalto",
+    "variacoes": [
+      "Freijó",
+      "Laca off-white",
+      "Nogueira"
+    ],
+    "configuracoes": [
+      "Tampo em madeira maciça; base em aço com pintura epóxi preta."
+    ],
+    "descricoes_conhecidas": [
+      "Mesa Basalto 180",
+      "Mesa de jantar Basalto 180 cm"
+    ]
+  },
+  "BAS-220": {
+    "nome": "Mesa de jantar Basalto",
+    "variacoes": [
+      "Freijó",
+      "Laca off-white",
+      "Nogueira"
+    ],
+    "configuracoes": [
+      "Tampo em madeira maciça; base em aço com pintura epóxi preta."
+    ]
+  },
+  "SAL-01": {
+    "nome": "Cadeira Sálvia",
+    "variacoes": [
+      "Freijó, couro",
+      "Freijó, tecido Grade 1",
+      "Freijó, tecido Grade 2",
+      "Nogueira, couro",
+      "Nogueira, tecido Grade 1",
+      "Nogueira, tecido Grade 2"
+    ],
+    "configuracoes": [
+      "Estrutura em madeira maciça; assento estofado."
+    ]
+  },
+  "QUA-45": {
+    "nome": "Mesa lateral Quartzo",
+    "variacoes": [
+      "Mármore Marquina",
+      "Mármore branco",
+      "Travertino"
+    ],
+    "configuracoes": [
+      "Tampo em pedra natural; base em aço."
+    ]
+  },
+  "ALE-65": {
+    "nome": "Banqueta Alecrim",
+    "variacoes": [
+      "Freijó",
+      "Preto fosco"
+    ],
+    "configuracoes": [
+      "Assento em madeira maciça; apoio para os pés em aço."
+    ]
+  },
+  "ALE-75": {
+    "nome": "Banqueta Alecrim",
+    "variacoes": [
+      "Freijó",
+      "Preto fosco"
+    ],
+    "configuracoes": [
+      "Assento em madeira maciça; apoio para os pés em aço."
+    ]
+  },
+  "ARD-160": {
+    "nome": "Aparador Ardósia",
+    "variacoes": [
+      "Freijó",
+      "Laca colorida",
+      "Nogueira"
+    ],
+    "configuracoes": [
+      "Duas portas de correr; puxador cavado."
+    ]
+  },
+  "JUC-01": {
+    "nome": "Poltrona Juçara",
+    "variacoes": [
+      "Couro — Couro natural semianilina",
+      "Grade 1 — Linho misto e algodão",
+      "Grade 2 — Bouclé e chenille",
+      "Grade 3 — Veludo",
+      "Grade 4 — Linho puro"
+    ],
+    "configuracoes": [
+      "Lançamento 2027"
+    ]
+  },
+  "CAL-01": {
+    "nome": "Mesa de centro Calcário",
+    "variacoes": [
+      "Freijó",
+      "Travertino"
+    ],
+    "configuracoes": [
+      "Lançamento 2027"
+    ]
+  }
+}
