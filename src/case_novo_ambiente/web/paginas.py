@@ -35,8 +35,44 @@ def _base(titulo, corpo):
     return ('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
             f'<title>{html.escape(titulo)}</title><style>{CSS}</style></head>'
             f'<body><nav><a href="/">Conferência</a>'
-            f'<a href="/historico">Histórico</a></nav>'
+            f'<a href="/historico">Histórico</a>'
+            f'<a href="/monitoramento">Monitoramento</a></nav>'
             f'<h1>{html.escape(titulo)}</h1>{corpo}</body></html>')
+
+
+def _form_upload():
+    return ('<form method="post" action="/upload" '
+            'enctype="multipart/form-data">'
+            '<label>Arquivo da tabela (PDF, XLSX, CSV, DOCX ou imagem): '
+            '<input type="file" name="arquivo" required></label> '
+            '<button type="submit">Enviar e processar</button></form>')
+
+
+def pagina_lista_sessoes(sessoes, erro=None):
+    """Página inicial: upload e a lista de todas as tabelas (sessões)."""
+    corpo = ''
+    if erro:
+        corpo += f'<div class="erro">{html.escape(erro)}</div>'
+    corpo += _form_upload()
+    if not sessoes:
+        corpo += ('<p class="muted">Envie a tabela do fornecedor para começar. '
+                  'O app lê o arquivo, gera a planilha e mostra as linhas '
+                  'que precisam de conferência humana.</p>')
+        return _base('Conferência de tabelas de preço', corpo)
+    corpo += '<h2>Tabelas</h2>'
+    corpo += ('<table><tr><th>Arquivo</th><th>Fornecedor</th>'
+              '<th>Recebida em</th><th>Status</th><th></th></tr>')
+    for s in sessoes:
+        corpo += (f'<tr><td>{html.escape(s.arquivo)}</td>'
+                  f'<td>{html.escape(s.fornecedor or "—")}</td>'
+                  f'<td>{html.escape(s.recebido_em or "")}</td>'
+                  f'<td>{html.escape(s.status)}</td>'
+                  f'<td><a href="/tabela/{s.id}">Abrir</a></td></tr>')
+        if s.erro:
+            corpo += (f'<tr><td colspan="5" class="erro">'
+                      f'{html.escape(s.erro)}</td></tr>')
+    corpo += '</table>'
+    return _base('Conferência de tabelas de preço', corpo)
 
 
 def _fmt_preco(preco):
@@ -65,23 +101,20 @@ def _linha_tabela(ln, decisao=None):
             f'<td>{badge} {html.escape(ln.observacoes)}{dec}</td></tr>')
 
 
-def pagina_inicial(est):
-    """Página única: upload, resumo, fila de conferência, linhas, publicar."""
+def pagina_tabela(est):
+    """Página de uma sessão: resumo, fila de conferência, linhas, publicar."""
     corpo = ''
     if est.get('erro'):
         corpo += f'<div class="erro">{html.escape(est["erro"])}</div>'
-    corpo += ('<form method="post" action="/upload" enctype="multipart/form-data">'
-              '<label>Arquivo da tabela (PDF, XLSX, CSV, DOCX ou imagem): '
-              '<input type="file" name="arquivo" required></label> '
-              '<button type="submit">Enviar e processar</button></form>')
+    corpo += '<p><a href="/">← Todas as tabelas</a></p>'
     if not est.get('tem_tabela'):
-        corpo += ('<p class="muted">Envie a tabela do fornecedor para começar. '
-                  'O app lê o arquivo, gera a planilha e mostra as linhas '
-                  'que precisam de conferência humana.</p>')
+        corpo += ('<p class="muted">Esta tabela não existe ou ainda não foi '
+                  'processada.</p>')
         return _base('Conferência de tabelas de preço', corpo)
-
+    sessao_id = est['sessao_id']
     corpo += (f'<p><strong>Arquivo:</strong> {html.escape(est["arquivo"])} '
-              f'· recebido em {html.escape(est["recebido_em"] or "")}<br>'
+              f'· recebido em {html.escape(est["recebido_em"] or "")} · '
+              f'status: <strong>{html.escape(est["status"])}</strong><br>'
               f'<strong>{est["n_linhas"]} linhas</strong> · '
               f'{est["n_automaticas"]} automáticas (sem conferência) · '
               f'{len(est["para_revisao"])} para conferir · '
@@ -114,7 +147,7 @@ def pagina_inicial(est):
                           + (f' → {_fmt_preco(dec.preco_corrigido)}'
                              if dec.preco_corrigido is not None else '')
                           + '</span>')
-            corpo += (f'<form method="post" action="/decidir">'
+            corpo += (f'<form method="post" action="/tabela/{sessao_id}/decidir">'
                       f'<input type="hidden" name="chave" '
                       f'value="{html.escape(ln.chave, quote=True)}"> '
                       f'<label>Corrigir para: <input type="text" name="preco" '
@@ -154,7 +187,7 @@ def pagina_inicial(est):
     corpo += (f'<p>{len(est["aprovadas"])} aprovada(s) · '
               f'{len(est["rejeitadas"])} rejeitada(s) · '
               f'{len(est["pendentes"])} pendente(s)</p>'
-              f'<form method="post" action="/publicar">'
+              f'<form method="post" action="/tabela/{sessao_id}/publicar">'
               f'<button type="submit" class="publicar" '
               f'{"disabled" if est["pendentes"] or not est["aprovadas"] else ""}>'
               f'Publicar aprovados</button></form>'
@@ -162,6 +195,64 @@ def pagina_inicial(est):
               f'(nova versão) e, se o ERP de demonstração estiver configurado, '
               f'envia os preços para ele.</p>')
     return _base('Conferência de tabelas de preço', corpo)
+
+
+def pagina_inicial(est):
+    """Compatibilidade: a sessão atual, ou a lista quando não há sessão."""
+    if est.get('tem_tabela'):
+        return pagina_tabela(est)
+    return pagina_lista_sessoes([], erro=est.get('erro'))
+
+
+def pagina_monitoramento(painel):
+    """Painel: geral, por fornecedor, por período e alertas."""
+    corpo = ''
+    geral = painel['geral']
+    if not geral['n_tabelas']:
+        corpo += '<p class="muted">Nenhuma tabela publicada ainda.</p>'
+        return _base('Monitoramento', corpo)
+    corpo += (f'<p><strong>{geral["n_tabelas"]} tabela(s)</strong> · '
+              f'{geral["linhas"]} linha(s) · '
+              f'{geral["pct_automaticas"]:.0f}% automáticas · '
+              f'{geral["excecoes"]} exceções '
+              f'({geral["excecoes_por_tabela"]:.1f} por tabela) · '
+              f'{geral["publicadas"]} preço(s) publicado(s) · '
+              f'{geral["rejeitadas"]} rejeitado(s) · '
+              f'tempo médio do recebimento à publicação: '
+              f'{geral["tempo_medio_min"]:.1f} min</p>')
+    if painel['alertas']:
+        corpo += '<h2>Investigar</h2>'
+        for a in painel['alertas']:
+            corpo += (f'<div class="aviso"><strong>'
+                      f'{html.escape(a["fornecedor"])}</strong>: '
+                      f'{html.escape("; ".join(a["motivos"]))}</div>')
+    else:
+        corpo += ('<p class="sucesso">Sem alertas: nenhum fornecedor abaixo '
+                  'do limiar.</p>')
+    corpo += '<h2>Por fornecedor</h2>'
+    corpo += ('<table><tr><th>Fornecedor</th><th>Tabelas</th>'
+              '<th>% automáticas</th><th>Taxa de exceções</th>'
+              '<th>Tempo médio</th><th>Publicados</th></tr>')
+    for fornecedor, r in painel['por_fornecedor'].items():
+        corpo += (f'<tr><td>{html.escape(fornecedor)}</td>'
+                  f'<td>{r["n_tabelas"]}</td>'
+                  f'<td>{r["pct_automaticas"]:.0f}%</td>'
+                  f'<td>{r["taxa_excecoes"]:.0f}%</td>'
+                  f'<td>{r["tempo_medio_min"]:.1f} min</td>'
+                  f'<td>{r["publicadas"]}</td></tr>')
+    corpo += '</table>'
+    corpo += '<h2>Por período</h2>'
+    corpo += ('<table><tr><th>Período</th><th>Tabelas</th>'
+              '<th>% automáticas</th><th>Tempo médio</th>'
+              '<th>Publicados</th></tr>')
+    for periodo, r in painel['por_periodo'].items():
+        corpo += (f'<tr><td>{html.escape(periodo)}</td>'
+                  f'<td>{r["n_tabelas"]}</td>'
+                  f'<td>{r["pct_automaticas"]:.0f}%</td>'
+                  f'<td>{r["tempo_medio_min"]:.1f} min</td>'
+                  f'<td>{r["publicadas"]}</td></tr>')
+    corpo += '</table>'
+    return _base('Monitoramento', corpo)
 
 
 def pagina_historico(hist, consulta=None):

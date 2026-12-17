@@ -111,5 +111,79 @@ class TestERPServidor(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 400)
 
 
+class TestERPVigencia(unittest.TestCase):
+    """A ALE-65 Freijó tem duas linhas (promoção e preço cheio): as duas
+    têm que aparecer no ERP, cada uma na sua vigência."""
+
+    ALE = [
+        {'codigo': 'ALE-65', 'produto': 'Banqueta Alecrim', 'variacao': 'Freijó',
+         'preco': 1390.0, 'vigencia_de': '04/01/2027',
+         'vigencia_ate': '31/01/2027', 'fonte': 'tabela.xlsx'},
+        {'codigo': 'ALE-65', 'produto': 'Banqueta Alecrim', 'variacao': 'Freijó',
+         'preco': 1650.0, 'vigencia_de': '01/02/2027',
+         'vigencia_ate': '', 'fonte': 'tabela.xlsx'},
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.erp = ERP(str(Path(self.tmp.name) / 'erp.db'))
+
+    def tearDown(self):
+        self.erp.close()
+        self.tmp.cleanup()
+
+    def test_duas_vigencias_viram_dois_precos_vigentes(self):
+        self.erp.receber(self.ALE, versao=1)
+        precos = [p for p in self.erp.listar_precos()
+                  if p['codigo'] == 'ALE-65']
+        self.assertEqual(len(precos), 2)
+        self.assertEqual(sorted(p['preco'] for p in precos), [1390.0, 1650.0])
+
+    def test_preco_por_data(self):
+        self.erp.receber(self.ALE, versao=1)
+        # na promoção: R$ 1.390,00
+        p = self.erp.preco_vigente('ALE-65', 'Freijó', data='2027-01-15')
+        self.assertAlmostEqual(p['preco'], 1390.0)
+        # depois da promoção: R$ 1.650,00 (aceita dd/mm/aaaa também)
+        p = self.erp.preco_vigente('ALE-65', 'Freijó', data='10/02/2027')
+        self.assertAlmostEqual(p['preco'], 1650.0)
+
+    def test_sem_data_vale_o_ultimo_recebido(self):
+        self.erp.receber(self.ALE, versao=1)
+        p = self.erp.preco_vigente('ALE-65', 'Freijó')
+        self.assertAlmostEqual(p['preco'], 1650.0)
+
+    def test_data_fora_da_vigencia_nao_acha(self):
+        self.erp.receber(self.ALE, versao=1)
+        # antes de qualquer vigência: nenhum preço cobre a data
+        self.assertIsNone(
+            self.erp.preco_vigente('ALE-65', 'Freijó', data='2026-12-01'))
+
+    def test_migracao_de_base_antiga(self):
+        # base criada com o schema antigo (sem as colunas de vigência)
+        import sqlite3
+        caminho = str(Path(self.tmp.name) / 'erp-antigo.db')
+        conn = sqlite3.connect(caminho)
+        conn.executescript(
+            'CREATE TABLE precos_erp (id INTEGER PRIMARY KEY AUTOINCREMENT, '
+            'quando TEXT, codigo TEXT, produto TEXT, variacao TEXT, '
+            'preco REAL, versao INTEGER, fornecedor TEXT, tabela_n TEXT);')
+        conn.execute(
+            "INSERT INTO precos_erp (quando, codigo, produto, variacao, preco) "
+            "VALUES ('2026-12-01', 'A-01', 'Produto A-01', 'Freijó', 100.0)")
+        conn.commit()
+        conn.close()
+        erp = ERP(caminho)  # abre e migra
+        try:
+            self.assertAlmostEqual(
+                erp.preco_vigente('A-01', 'Freijó')['preco'], 100.0)
+            erp.receber(self.ALE, versao=2)
+            self.assertEqual(
+                len([p for p in erp.listar_precos()
+                     if p['codigo'] == 'ALE-65']), 2)
+        finally:
+            erp.close()
+
+
 if __name__ == '__main__':
     unittest.main()

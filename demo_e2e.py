@@ -17,6 +17,7 @@ from pathlib import Path
 APP = Path(__file__).parent
 VENV = APP / '.venv' / 'bin' / 'python'
 PDF = APP / 'tests' / 'fixtures' / 'Case_IA_Tabela_de_Precos_Exemplo.pdf'
+XLSX = APP / 'exemplos' / 'tabela_exemplo.xlsx'
 
 tmp = Path(tempfile.mkdtemp(prefix='demo-case-'))
 base = tmp / 'precos.db'
@@ -132,6 +133,80 @@ try:
     print('--- metricas (CLI) ---')
     print(out.stdout)
     assert 'Tabelas publicadas: 1' in out.stdout
+
+    # 7. segunda tabela ao mesmo tempo (sessão própria): o XLSX de exemplo
+    corpo = (b'--limite\r\n'
+             b'Content-Disposition: form-data; name="arquivo"; '
+             b'filename="tabela_exemplo.xlsx"\r\n'
+             b'Content-Type: application/octet-stream\r\n\r\n'
+             + XLSX.read_bytes() + b'\r\n--limite--\r\n')
+    pagina2 = post('http://127.0.0.1:8000/upload', corpo,
+                   'multipart/form-data; boundary=limite')
+    assert '105 linhas' in pagina2, 'segunda sessão: esperava 105 linhas'
+    m = re.search(r'/tabela/([0-9a-f]{12})', pagina2)
+    # o id da sessão aparece nos formulários da página
+    assert m, 'a página da sessão não traz o id na URL dos formulários'
+    sessao2 = m.group(1)
+    print('Segunda sessão criada:', sessao2)
+    # a lista mostra as duas tabelas
+    lista = get('http://127.0.0.1:8000/')
+    assert 'Case_IA_Tabela_de_Precos_Exemplo.pdf' in lista
+    assert 'tabela_exemplo.xlsx' in lista
+    print('Lista de sessões: 2 tabelas.')
+    # decisões só na segunda sessão
+    itens2 = re.findall(
+        r'Preço detectado: <strong>([^<]+)</strong>.*?'
+        r'name="chave" value="([^"]+)"', pagina2, re.DOTALL)
+    for preco_txt, chave in itens2:
+        codigo = chave.split('|')[0]
+        if codigo == 'JAT-02':
+            decisao, preco = 'corrigir', '13.890,00'
+        elif preco_txt.strip() == '—':
+            decisao, preco = 'rejeitar', ''
+        else:
+            decisao, preco = 'aprovar', ''
+        dados = urllib.parse.urlencode(
+            {'chave': chave, 'decisao': decisao, 'preco': preco}).encode()
+        post(f'http://127.0.0.1:8000/tabela/{sessao2}/decidir', dados,
+             'application/x-www-form-urlencoded')
+    pagina2 = post(f'http://127.0.0.1:8000/tabela/{sessao2}/publicar', b'',
+                   'application/x-www-form-urlencoded')
+    assert 'Publicado!' in pagina2
+    m = re.search(r'Versão <strong>(\d+)</strong> — (\d+) preço', pagina2)
+    print(f'Segunda sessão publicada: versão {m.group(1)}, {m.group(2)} preços')
+
+    # 8. ERP com vigência: os 101 publicados são 101 vigentes, e a ALE-65
+    #    Freijó aparece duas vezes, cada uma na sua vigência
+    erp_html = get('http://127.0.0.1:9000/')
+    m = re.search(r'(\d+) preço\(s\) vigente', erp_html)
+    print('Preços vigentes no ERP (após 2 publicações):',
+          m.group(1) if m else '?')
+    assert m and m.group(1) == '101', 'esperava 101 preços vigentes no ERP'
+    def preco_em_data(data):
+        q = urllib.parse.urlencode(
+            {'codigo': 'ALE-65', 'variacao': 'Freijó', 'data': data})
+        with urllib.request.urlopen(
+                f'http://127.0.0.1:9000/api/preco?{q}') as r:
+            return json.loads(r.read())
+
+    promo = preco_em_data('2027-01-15')
+    cheio = preco_em_data('2027-02-10')
+    print('ALE-65 Freijó em 15/01/2027:', promo['preco'],
+          '| em 10/02/2027:', cheio['preco'])
+    assert promo['preco'] == 1390.0 and cheio['preco'] == 1650.0
+
+    # 9. monitoramento: 2 tabelas, por fornecedor e por período
+    mon = get('http://127.0.0.1:8000/monitoramento')
+    assert '2 tabela(s)' in mon, 'o painel devia mostrar 2 tabelas'
+    assert 'Oficina Modelo' in mon, 'o painel devia mostrar o fornecedor'
+    assert 'Sem alertas' in mon, 'não devia haver alerta com 2 tabelas boas'
+    out = subprocess.run([str(VENV), '-m', 'case_novo_ambiente',
+                          'monitoramento', '--base', str(base)],
+                         cwd=APP, capture_output=True, text=True, timeout=30)
+    print('--- monitoramento (CLI) ---')
+    print(out.stdout)
+    assert 'Tabelas processadas: 2' in out.stdout
+    assert 'Oficina Modelo' in out.stdout
     print('DEMO OK')
 finally:
     web.terminate()

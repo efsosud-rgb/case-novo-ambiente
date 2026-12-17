@@ -95,6 +95,8 @@ class Tabela:
     linhas: list = field(default_factory=list)
     excecoes: list = field(default_factory=list)
     resumo: dict = field(default_factory=dict)
+    perfil_usado: bool = False
+    perfil_mudou: bool = False
 
     @property
     def n_linhas(self):

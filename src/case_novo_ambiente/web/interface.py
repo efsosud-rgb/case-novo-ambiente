@@ -1,15 +1,22 @@
 """Interface web de conferência: o fluxo completo sem tocar no terminal.
 
-Uma tabela por vez (o uso de demonstração): o humano envia o arquivo,
-o app processa e gera a planilha, a fila de conferência mostra as
-exceções, o humano aprova / corrige / rejeita direto na página, e o
-botão Publicar grava os aprovados na base SQLite (e, se configurado,
-envia ao ERP de demonstração). Tudo o que a página mostra vem dos
-módulos existentes — pipeline, planilha, revisão, publicação, base de
-preços, auditoria e métricas. Nada aqui reinventa a extração.
+Cada upload tem a sua sessão (id na URL, ex.: ``/tabela/<id>``), com o
+seu estado guardado em disco: o humano envia o arquivo, o app
+processa e gera a planilha, a fila de conferência mostra as exceções,
+o humano aprova / corrige / rejeita direto na página, e o botão
+Publicar grava os aprovados na base SQLite (e, se configurado, envia
+ao ERP de demonstração). A página inicial lista todas as sessões com
+o seu status (processada, em conferência, publicada).
+
+Os métodos sem ``sessao_id`` operam na sessão atual (a mais recente),
+para compatibilidade com o fluxo de uma tabela por vez. Tudo o que a
+página mostra vem dos módulos existentes — pipeline, planilha, revisão,
+publicação, base de preços, auditoria e métricas. Nada aqui reinventa
+a extração.
 """
 import re
 import tempfile
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -17,11 +24,13 @@ from .. import metricas as mod_metricas
 from .. import revisao as mod_revisao
 from ..base_precos import conectar, listar_versoes, preco_vigente
 from .. import auditoria as mod_auditoria
-from ..modelos import Decisao
+from ..modelos import Decisao, Publicacao
 from ..pipeline import processar_arquivo
 from ..planilha import escreve_xlsx, ler_planilha_saida
 from ..publicacao import publicar as publicar_linhas
 from ..util import parse_brl
+from .sessoes import (GerenciadorSessoes, STATUS_EM_CONFERENCIA,
+                      STATUS_PUBLICADA)
 
 
 def _agora():
@@ -36,71 +45,132 @@ def _nome_seguro(nome):
 
 
 class Interface:
-    """O estado da interface: uma tabela por vez, guardada em disco."""
+    """O estado da interface: várias sessões de tabela, guardadas em disco."""
 
     def __init__(self, base='precos.db', diretorio=None, erp_endpoint=None,
-                 erp_token=None):
+                 erp_token=None, perfis_dir=None):
         self.base = base
         self.diretorio = Path(diretorio or tempfile.mkdtemp(prefix='case-web-'))
         self.diretorio.mkdir(parents=True, exist_ok=True)
         self.erp_endpoint = erp_endpoint
         self.erp_token = erp_token
-        self.arquivo = None
-        self.planilha = None
-        self.revisao = None
-        self.recebido_em = None
+        self.perfis_dir = perfis_dir or str(self.diretorio / 'perfis')
+        self.sessoes = GerenciadorSessoes(self.diretorio)
+        self.sessao_atual = self.sessoes.mais_recente()
         self.erro = None
-        self.ultima_publicacao = None
+
+    # -- atalhos para a sessão atual (compatibilidade) ---------------
+
+    def _dir(self, sessao):
+        return self.sessoes.diretorio_da(sessao.id)
+
+    @property
+    def arquivo(self):
+        s = self.sessao_atual
+        return self._dir(s) / s.arquivo if s and s.arquivo else None
+
+    @property
+    def planilha(self):
+        s = self.sessao_atual
+        return self._dir(s) / 'saida.xlsx' if s else None
+
+    @property
+    def revisao(self):
+        s = self.sessao_atual
+        return self._dir(s) / 'revisao.json' if s else None
+
+    @property
+    def recebido_em(self):
+        return self.sessao_atual.recebido_em if self.sessao_atual else None
+
+    @property
+    def ultima_publicacao(self):
+        s = self.sessao_atual
+        if s is None or not s.ultima_publicacao:
+            return None
+        return Publicacao(**s.ultima_publicacao)
+
+    @ultima_publicacao.setter
+    def ultima_publicacao(self, pub):
+        s = self.sessao_atual
+        if s is None:
+            return
+        s.ultima_publicacao = asdict(pub) if pub is not None else None
+        if pub is not None:
+            s.status = STATUS_PUBLICADA
+        self.sessoes.salvar(s)
+
+    # -- sessões ------------------------------------------------------
+
+    def listar_sessoes(self):
+        """Todas as sessões, da mais recente para a mais antiga."""
+        return self.sessoes.listar()
+
+    def _resolver(self, sessao_id):
+        """A sessão pedida, ou a atual quando não há id. None se não existe."""
+        if sessao_id:
+            return self.sessoes.carregar(sessao_id)
+        return self.sessao_atual
 
     # -- upload e processamento -------------------------------------
 
     def receber_upload(self, nome_arquivo, dados):
         """Salva o arquivo enviado, processa e gera a planilha de saída.
 
-        Devolve a Tabela processada. Em caso de erro, guarda em
-        ``self.erro`` e relança.
+        Cria uma sessão nova e devolve a Tabela processada. Em caso de
+        erro, guarda em ``self.erro`` e na sessão, e relança.
         """
         self.erro = None
-        self.ultima_publicacao = None
         nome = _nome_seguro(nome_arquivo)
-        caminho = self.diretorio / nome
+        sessao = self.sessoes.criar(nome)
+        self.sessao_atual = sessao
+        caminho = self._dir(sessao) / nome
         caminho.write_bytes(dados)
-        self.recebido_em = _agora()
         try:
-            tabela = processar_arquivo(caminho)
+            tabela = processar_arquivo(caminho, perfis_dir=self.perfis_dir)
         except Exception as exc:  # erro de leitura/extração
             self.erro = f'Não consegui processar {nome}: {exc}'
-            self.arquivo = caminho
-            self.planilha = None
+            sessao.erro = self.erro
+            self.sessoes.salvar(sessao)
             raise
-        self.arquivo = caminho
-        self.planilha = self.diretorio / 'saida.xlsx'
-        escreve_xlsx(tabela, self.planilha)
-        self.revisao = self.diretorio / 'revisao.json'
-        if self.revisao.exists():
-            self.revisao.unlink()
+        sessao.fornecedor = tabela.fornecedor
+        sessao.numero = tabela.numero
+        self.sessoes.salvar(sessao)
+        escreve_xlsx(tabela, self._dir(sessao) / 'saida.xlsx')
+        revisao = self._dir(sessao) / 'revisao.json'
+        if revisao.exists():
+            revisao.unlink()
         return tabela
 
     # -- estado atual ------------------------------------------------
 
-    def estado(self):
-        """Devolve o estado da tabela atual para a página.
+    def estado(self, sessao_id=None):
+        """Devolve o estado de uma sessão para a página.
 
-        Sem tabela: {'tem_tabela': False}. Com tabela: linhas, exceções,
-        linhas para revisão, decisões já tomadas, aprovadas/rejeitadas/
-        pendentes (após aplicar a revisão) e o resumo.
+        Sem sessão: {'tem_tabela': False}. Com sessão: id, status, linhas,
+        exceções, linhas para revisão, decisões já tomadas, aprovadas/
+        rejeitadas/pendentes (após aplicar a revisão) e o resumo.
         """
-        if not self.planilha or not self.planilha.exists():
+        sessao = self._resolver(sessao_id)
+        if sessao is None:
             return {'tem_tabela': False, 'erro': self.erro}
-        linhas, excecoes = ler_planilha_saida(self.planilha)
-        decisoes = self._decisoes()
+        planilha = self._dir(sessao) / 'saida.xlsx'
+        if not planilha.exists():
+            return {'tem_tabela': False, 'erro': sessao.erro or self.erro,
+                    'sessao_id': sessao.id, 'status': sessao.status}
+        linhas, excecoes = ler_planilha_saida(planilha)
+        decisoes = self._decisoes(sessao)
         para_revisao = mod_revisao.linhas_para_revisao(linhas, excecoes)
         aprovadas, rejeitadas, pendentes = mod_revisao.aplicar_revisao(
             linhas, excecoes, decisoes)
         return {
             'tem_tabela': True,
-            'arquivo': self.arquivo.name if self.arquivo else '',
-            'recebido_em': self.recebido_em,
+            'sessao_id': sessao.id,
+            'status': sessao.status,
+            'arquivo': sessao.arquivo,
+            'recebido_em': sessao.recebido_em,
+            'fornecedor': sessao.fornecedor,
+            'numero': sessao.numero,
             'linhas': linhas,
             'excecoes': excecoes,
             'para_revisao': para_revisao,
@@ -110,24 +180,33 @@ class Interface:
             'pendentes': pendentes,
             'n_linhas': len(linhas),
             'n_automaticas': sum(1 for ln in linhas if not ln.flags),
-            'erro': self.erro,
-            'ultima_publicacao': self.ultima_publicacao,
+            'erro': sessao.erro or self.erro,
+            'ultima_publicacao': self._publicacao_de(sessao),
         }
 
-    def _decisoes(self):
-        if self.revisao and self.revisao.exists():
-            return mod_revisao.carregar_decisoes(self.revisao)
+    def _publicacao_de(self, sessao):
+        if not sessao.ultima_publicacao:
+            return None
+        return Publicacao(**sessao.ultima_publicacao)
+
+    def _decisoes(self, sessao):
+        revisao = self._dir(sessao) / 'revisao.json'
+        if revisao.exists():
+            return mod_revisao.carregar_decisoes(revisao)
         return {}
 
     # -- decisões ----------------------------------------------------
 
     def decidir(self, chave, decisao, preco_texto='', observacao='',
-               por='web'):
+               por='web', sessao_id=None):
         """Registra a decisão sobre uma linha (chave codigo|variação|vigência).
 
         ``decisao``: aprovar | corrigir | rejeitar. Corrigir exige o valor
         (aceita 'R$ 13.890,00' ou '13890,00'). Devolve a Decisao.
         """
+        sessao = self._resolver(sessao_id)
+        if sessao is None:
+            raise ValueError('Nenhuma tabela para decidir — envie um arquivo.')
         if decisao not in ('aprovar', 'corrigir', 'rejeitar'):
             raise ValueError(f'Decisão inválida: {decisao}')
         preco = None
@@ -137,19 +216,26 @@ class Interface:
                 raise ValueError(
                     f'Valor corrigido inválido: {preco_texto!r} — '
                     'use o formato 13.890,00')
-        decisoes = self._decisoes()
+        revisao = self._dir(sessao) / 'revisao.json'
+        decisoes = self._decisoes(sessao)
         decisoes[chave] = Decisao(chave=chave, decisao=decisao,
                                   preco_corrigido=preco,
                                   observacao=observacao, por=por,
                                   quando=_agora())
-        mod_revisao.salvar_decisoes(decisoes, self.revisao)
+        mod_revisao.salvar_decisoes(decisoes, revisao)
+        if sessao.status != STATUS_PUBLICADA:
+            sessao.status = STATUS_EM_CONFERENCIA
+            self.sessoes.salvar(sessao)
         return decisoes[chave]
 
     # -- publicação --------------------------------------------------
 
-    def publicar(self, criado_por='web'):
+    def publicar(self, criado_por='web', sessao_id=None):
         """Publica os aprovados (bloqueia se há pendentes). Devolve Publicacao."""
-        est = self.estado()
+        sessao = self._resolver(sessao_id)
+        if sessao is None:
+            raise ValueError('Nenhuma tabela para publicar — envie um arquivo.')
+        est = self.estado(sessao.id)
         if not est['tem_tabela']:
             raise ValueError('Nenhuma tabela para publicar — envie um arquivo.')
         if est['pendentes']:
@@ -168,15 +254,19 @@ class Interface:
         conn = conectar(self.base)
         try:
             pub = publicar_linhas(
-                est['aprovadas'], conn, arquivo_origem=str(self.arquivo),
+                est['aprovadas'], conn,
+                arquivo_origem=str(self._dir(sessao) / sessao.arquivo),
+                tabela_n=sessao.numero, fornecedor=sessao.fornecedor,
                 criado_por=criado_por, api_endpoint=self.erp_endpoint,
                 api_token=self.erp_token, metrica=metrica)
         finally:
             conn.close()
-        self.ultima_publicacao = pub
+        sessao.ultima_publicacao = asdict(pub)
+        sessao.status = STATUS_PUBLICADA
+        self.sessoes.salvar(sessao)
         return pub
 
-    # -- histórico e consulta ----------------------------------------
+    # -- histórico, monitoramento e consulta -------------------------
 
     def historico(self):
         """Versões, auditoria, métricas e a última publicação."""
@@ -189,6 +279,14 @@ class Interface:
                 'metricas_lista': mod_metricas.listar(conn),
                 'ultima_publicacao': self.ultima_publicacao,
             }
+        finally:
+            conn.close()
+
+    def monitoramento(self, limiar_automaticas=80, limiar_tempo=30):
+        """O painel de monitoramento: geral, por fornecedor, por período e alertas."""
+        conn = conectar(self.base)
+        try:
+            return mod_metricas.painel(conn, limiar_automaticas, limiar_tempo)
         finally:
             conn.close()
 

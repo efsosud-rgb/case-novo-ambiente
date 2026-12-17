@@ -38,10 +38,35 @@ PDF / XLSX / CSV / DOCX / imagem
   sistema: base local SQLite (o "ERP" de demonstração, versionado),
   exportação JSON/CSV e cliente HTTP para a API do ERP real. O **ERP de
   demonstração** é um servidor local de verdade: recebe o POST da
-  publicação, guarda os preços na base própria e mostra o preço vigente.
+  publicação, guarda os preços na base própria **com vigência** e
+  responde o preço vigente numa data (`GET /api/preco?codigo=X&variacao=Y&data=2027-02-01`
+  — sem data, usa hoje). A ALE-65 Freijó aparece duas vezes: R$ 1.390,00
+  até 31/01/2027 e R$ 1.650,00 a partir de 01/02/2027 — os 101 publicados
+  são 101 vigentes.
 - **Métricas.** Cada publicação registra tempo do recebimento à
   publicação, % de linhas automáticas, nº de exceções e nº de preços
-  publicados — comando `metricas` e seção na interface web.
+  publicados — comando `metricas` e seção na interface web. O **painel
+  de monitoramento** (`monitoramento` no CLI, aba "Monitoramento" na
+  interface) amplia isso por fornecedor e por período, e sinaliza
+  "investigar" quando a % de linhas automáticas de um fornecedor cai
+  abaixo do limiar ou o tempo por tabela sobe acima dele — o sintoma
+  típico de um formato que mudou.
+- **Várias tabelas ao mesmo tempo.** Cada upload da interface web tem a
+  sua sessão (`/tabela/<id>`), com o seu estado guardado em disco. A
+  página inicial lista todas as tabelas com o seu status (processada, em
+  conferência, publicada) — as decisões de uma não vazam para a outra.
+- **Perfis de fornecedor.** O sistema lembra o formato de cada
+  fornecedor: depois de processar uma tabela, guarda o perfil (tipo de
+  arquivo, layouts, parser, mapeamento de colunas, correspondências de
+  produtos) em `perfis/<fornecedor>.json`. Na próxima tabela do mesmo
+  fornecedor, o perfil é usado (e registrado); se o formato mudar, o
+  perfil é atualizado e a mudança vai para a auditoria do perfil.
+  Comando `perfis` lista os perfis guardados.
+- **Correção pós-OCR.** Depois do OCR, cada palavra lida é comparada
+  com as palavras do catálogo e com um dicionário de termos do domínio
+  (Freijó, Travertino, Bouclé, Chenille...). Leituras próximas de um
+  único candidato claro são corrigidas — "Freij6" vira "Freijó" — e o
+  que é ambíguo vai para a conferência humana como antes.
 - **Auditoria e reversão.** Cada publicação é uma versão e registra quem
   aprovou, quando e qual versão da tabela. Reverter cria uma nova versão
   com o conteúdo da anterior — o histórico nunca é apagado.
@@ -80,6 +105,8 @@ src/case_novo_ambiente/
     parser_ocr.py      # tokens OCR com coordenadas (genérico: linhas/colunas)
     parser_planilha.py # XLSX/CSV/DOCX -> linhas
   regras.py            # correções, monotonicidade, sem preço, normalização
+  correcao_ocr.py      # correção pós-OCR contra o catálogo (Freij6 -> Freijó)
+  perfis.py            # perfis de fornecedor (memória do formato, JSON)
   correspondencia.py   # similaridade de descrições (difflib + tokens)
   catalogo.py          # catálogo interno (JSON)
   planilha.py          # gera/lê o XLSX (Preços, Conferência, Resumo, Regras)
@@ -87,11 +114,12 @@ src/case_novo_ambiente/
   publicacao.py        # publica: SQLite + JSON/CSV + cliente HTTP da API
   base_precos.py       # base SQLite versionada, reversão, preço vigente
   auditoria.py         # trilha de auditoria (quem, quando, qual versão)
-  metricas.py          # métricas por tabela (tempo, % automática, exceções)
-  erp.py               # ERP de demonstração (servidor HTTP local, base própria)
+  metricas.py          # métricas por tabela + painel de monitoramento
+  erp.py               # ERP de demonstração (servidor HTTP local, base própria, vigência)
   web/                 # interface web de conferência (stdlib http.server)
     interface.py       # fluxo: upload -> processar -> decidir -> publicar
-    paginas.py         # HTML (conferência + histórico)
+    sessoes.py         # sessões de tabela (uma por upload, guardadas em disco)
+    paginas.py         # HTML (lista de sessões, conferência, histórico, monitoramento)
     servidor.py        # rotas HTTP + parser multipart próprio
   pipeline.py          # orquestra o fluxo completo
 ```
@@ -147,16 +175,29 @@ Depois, no navegador, em http://127.0.0.1:8000/:
    (100 automáticos + o JAT-02 corrigido) — e mostra a confirmação do
    POST ao ERP (`API http://127.0.0.1:9000/api/precos: HTTP 200`).
 4. **Confira no ERP:** em http://127.0.0.1:9000/ a lista de preços
-   vigentes (100, um por código+variação — veja a limitação abaixo) e a
-   consulta: código `JAT-02`, variação `Grade 2` → **R$ 13.890,00**.
+   vigentes (**101, um por código+variação+vigência**) e a consulta:
+   código `JAT-02`, variação `Grade 2` → **R$ 13.890,00**. A vigência
+   funciona por data: código `ALE-65`, variação `Freijó`, data
+   `2027-01-15` → **R$ 1.390,00** (promoção); data `2027-02-10` →
+   **R$ 1.650,00** (preço cheio).
 5. **Histórico:** na aba "Histórico" da interface (ou
    `python -m case_novo_ambiente metricas --base precos.db`): 1 tabela,
    105 linhas, **91% automáticas**, 9 exceções, 101 publicados,
    4 rejeitados, tempo médio do recebimento à publicação.
+6. **Segunda tabela ao mesmo tempo:** envie `exemplos/tabela_exemplo.xlsx`
+   — ela abre a sua própria sessão (`/tabela/<id>`), sem tocar na
+   primeira. Decida e publique do mesmo jeito (versão 2, 101 preços).
+   A página inicial lista as duas, cada uma com o seu status.
+7. **Monitoramento:** na aba "Monitoramento" da interface (ou
+   `python -m case_novo_ambiente monitoramento --base precos.db`):
+   2 tabelas, por fornecedor e por período, com o alerta "investigar"
+   quando a % de linhas automáticas de um fornecedor cair abaixo de 80%
+   ou o tempo por tabela subir acima de 30 minutos.
 
 O mesmo fluxo pode ser repetido pelo script `demo_e2e.py` (sobe os dois
-servidores, faz o upload, as decisões e a publicação por HTTP e imprime
-os números): `.venv/bin/python demo_e2e.py`.
+servidores, faz os dois uploads, as decisões e as publicações por HTTP,
+confere a vigência no ERP e o painel, e imprime os números):
+`.venv/bin/python demo_e2e.py`.
 
 ## Demonstração (fluxo completo pelo terminal)
 
@@ -201,7 +242,55 @@ python -m case_novo_ambiente publicar tabela.xlsx --revisao revisao.json --base 
 # Contra o ERP real, troque a URL (e passe --api-token quando houver).
 ```
 
-## Métricas
+## Perfis de fornecedor
+
+O sistema lembra o formato de cada fornecedor. Na primeira tabela, ele
+aprende (tipo de arquivo, layouts, parser, colunas, correspondências de
+produtos) e guarda em `perfis/<fornecedor>.json`; na próxima, usa o
+perfil guardado — e registra que usou. Se o formato mudar, o perfil é
+atualizado e a mudança vai para o histórico do perfil.
+
+```bash
+# processar guardando/usando o perfil do fornecedor
+python -m case_novo_ambiente processar tabela.xlsx --saida saida.xlsx \
+    --fornecedor "Oficina Modelo" --perfis-dir perfis
+
+# listar os perfis guardados
+python -m case_novo_ambiente perfis --diretorio perfis
+```
+
+A interface web usa perfis por padrão (em `perfis/` dentro do diretório
+de trabalho; `--perfis-dir` muda o local). O ciclo é testado: processar
+a mesma tabela duas vezes — a segunda usa o perfil, e uma
+correspondência aprendida na primeira (ex.: uma linha sem código que o
+catálogo resolveu) é aplicada na segunda sem precisar do catálogo.
+
+## Correção pós-OCR
+
+Depois do OCR, cada palavra lida é comparada com o vocabulário — as
+palavras do catálogo de produtos mais um pequeno dicionário de termos do
+domínio (Freijó, Travertino, Bouclé, Chenille, Calcário, Juçara...).
+A regra, em `correcao_ocr.py`:
+
+- **Grafia canônica:** a palavra lida sem acento volta à grafia do
+  catálogo ("Jucara" → "Juçara", "Calcario" → "Calcário", "Freijo" →
+  "Freijó"). É uma restauração, não um palpite.
+- **Distância de edição pequena, com dígito:** só quando a palavra tem
+  um dígito (o erro típico de OCR: "Freij6" por "Freijó", "M6veis" por
+  "Móveis") e há um **único** candidato claro a 1 ou 2 edições.
+- **Não corrige:** códigos (`ALE-65`), preços (`1.650,00`), medidas
+  (`180x90cm`), palavras curtas (menos de 4 letras) e dígitos finais
+  significativos ("Grade1" é a grade 1, não um erro).
+- **Sem dígito, não há palpite por distância:** "valor" não vira "valer",
+  "linha" não vira "Linho", "pregos" não vira "Preços" — palavras certas
+  a 1 edição de outra. O que é ambíguo vai para a conferência humana.
+
+As correções aplicadas ficam registradas no detalhe da exceção de OCR
+("Correções pós-OCR aplicadas: Freij6 → Freijó, ..."). Validado com a
+p. 4 renderizada como imagem: 23 linhas, "Freijó" correto; e com a
+p. 5: 7 linhas, nomes de produto intactos.
+
+## Métricas e monitoramento
 
 Cada publicação registra uma linha na tabela `metricas` da base SQLite:
 tempo do recebimento à publicação, nº de linhas, nº de linhas automáticas
@@ -227,21 +316,40 @@ A seção "Métricas" também aparece na aba "Histórico" da interface web.
 É o que o item "Mês 3 · Escala" do roadmap pede: medir para decidir onde
 investir — se o gargalo é a extração, a conferência ou a publicação.
 
+O **painel de monitoramento** agrega as mesmas métricas por fornecedor e
+por período, com um alerta simples: quando a % de linhas automáticas de
+um fornecedor cai abaixo do limiar (padrão: 80%) ou o tempo médio por
+tabela sobe acima do limiar (padrão: 30 min), o painel sinaliza
+"investigar" — é o sintoma típico de um formato de fornecedor que mudou.
+
+```bash
+python -m case_novo_ambiente monitoramento --base precos.db
+python -m case_novo_ambiente monitoramento --base precos.db \
+    --limiar-automaticas 90 --limiar-tempo 20
+```
+
+O painel também está na aba "Monitoramento" da interface web.
+
 ## Testes
 
 ```bash
 .venv/bin/python -m unittest discover -s tests
 ```
 
-80 testes, incluindo: pipeline do PDF (105/24/9), ingestão de XLSX/CSV/
+125 testes, incluindo: pipeline do PDF (105/24/9), ingestão de XLSX/CSV/
 DOCX, correspondência ("Sofá 3 lugares" ~= "Sofa 3 lug." ~= "Sofá de 3
 lugares"), regras (outlier JAT-02, correção CAM-01, sem preço em branco),
 publicação/reversão/auditoria, parser de OCR genérico (p. 5 → 7 linhas;
 p. 4 renderizada como imagem → 23 linhas), métricas (registro por
 publicação e agregados), ERP de demonstração (POST da publicação e
-consulta de preço vigente, com servidor HTTP de verdade) e interface web
-(upload multipart, decisões, publicar, histórico — também com servidor
-HTTP de verdade).
+consulta de preço vigente por data, com servidor HTTP de verdade),
+interface web (upload multipart, decisões, publicar, histórico — também
+com servidor HTTP de verdade) e, da Fase 3: correção pós-OCR ("Freij6" →
+"Freijó", sem corrigir palavras certas), ERP com vigência (ALE-65 duas
+vezes, preço por data, migração de base antiga), perfis de fornecedor
+(ciclo processar duas vezes, correspondência pelo perfil), sessões web
+(2 uploads simultâneos, decisões sem vazar, persistência em disco) e
+painel de monitoramento (por fornecedor, por período, alertas).
 
 ## Protótipo original vs. software completo
 
@@ -255,6 +363,11 @@ HTTP de verdade).
 | Publicação | — | SQLite versionado + JSON/CSV + cliente API + ERP de demonstração |
 | Auditoria/reversão | — | trilha completa, reversão por versão |
 | Métricas | — | tempo, % automática, exceções, publicados (CLI + web) |
+| Monitoramento | — | painel por fornecedor e por período, com alertas "investigar" |
+| Sessões web | — | um upload por sessão (`/tabela/<id>`), estado em disco |
+| Vigência no ERP | — | preço vigente por data; ALE-65 duas vezes (promo + cheio) |
+| Correção pós-OCR | — | "Freij6" → "Freijó" contra o catálogo; ambíguo vai para a conferência |
+| Perfis de fornecedor | — | formato lembrado em JSON; correspondências reaproveitadas |
 
 A lógica de extração do protótipo foi reaproveitada (não reescrita): o
 parser de grade por posição das colunas, o mecanismo de "variação
@@ -278,22 +391,23 @@ centavos e o OCR com coordenadas. Duas melhorias em relação a ele:
   por linha (Y) e coluna (X), detecta o cabeçalho de grades e lê as
   linhas sem conhecer os códigos de antemão — validado na p. 5 (7 linhas
   corretas) e na p. 4 renderizada como imagem (23 linhas, as mesmas da
-  lista livre em texto). Limites: (a) o OCR pode ler mal um caractere
-  ("Freijo" virou "Freij6" na p. 4 — preço certo, variação com erro de
-  leitura, que a conferência humana pega); (b) a detecção de colunas
-  depende de haver um vão entre elas e de os códigos se agruparem por X
-  — numa página com colunas muito juntas, ou com uma única coluna de
-  códigos, ele lê tudo como uma coluna só; (c) o rodapé e a seção
-  "Correções desta edição" são filtrados por conteúdo ("Página",
-  "Documento", "correç") e por posição — num layout muito diferente, a
-  filtragem pode não se aplicar e as correções virarem linhas.
-- **O ERP de demonstração não entende vigência.** Ele guarda o preço
-  vigente por (código, variação): a ALE-65 Freijó tem duas linhas
-  (promoção até 31/01/2027 e preço cheio a partir de 01/02/2027) e no ERP
-  só aparece a última recebida. A base do app guarda as duas, com
-  vigência; o ERP de demonstração é só o "outro lado" do POST.
-- **A interface web atende uma tabela por vez.** Um novo upload substitui
-  a tabela atual. É suficiente para a demonstração; para produção, cada
-  upload precisaria de uma sessão própria.
+  lista livre em texto). A correção pós-OCR resolve o erro de leitura
+  conhecido ("Freij6" → "Freijó"), mas o OCR pode trocar um dígito de
+  preço — e preço errado a conferência humana pega, não a correção (ela
+  não toca em preços). Limites: (a) a detecção de colunas depende de
+  haver um vão entre elas e de os códigos se agruparem por X — numa
+  página com colunas muito juntas, ou com uma única coluna de códigos,
+  ele lê tudo como uma coluna só; (b) o rodapé e a seção "Correções
+  desta edição" são filtrados por conteúdo ("Página", "Documento",
+  "correç") e por posição — num layout muito diferente, a filtragem pode
+  não se aplicar e as correções virarem linhas.
+- **O ERP de demonstração não entende promoção sem vigência na origem.**
+  Ele guarda cada preço com a sua vigência e responde o preço de uma
+  data, mas só sabe a vigência quando a linha publicada a traz — nas
+  linhas de grade (p. 2–3) a vigência é a da tabela inteira.
+- **A interface web atende uma tabela por sessão, e as sessões vivem no
+  disco do servidor.** Não há login nem expiração: qualquer um com
+  acesso ao `localhost` vê todas as sessões. É demonstração, não
+  produção.
 - **O catálogo de exemplo tem 24 produtos** (os do PDF). Em produção, o
   catálogo vem do cadastro real da empresa (o formato JSON é o mesmo).

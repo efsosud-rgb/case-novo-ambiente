@@ -300,15 +300,25 @@ def _partes_da_linha_codigo(linha):
     return produto, medidas, variacao, precos, config
 
 
-def extrai_precos_ocr(tokens, pagina=0, fonte=None):
+def extrai_precos_ocr(tokens, pagina=0, fonte=None, corrigir=True,
+                      vocabulario=None):
     """Monta as linhas de preço a partir dos tokens do OCR.
 
     Devolve uma lista de dicts no formato que ``monta_linhas`` espera
     (codigo, produto, config, medidas, variacao, preco, preco_original,
     pagina, fonte, flags).
+
+    Com ``corrigir=True`` (padrão), as palavras lidas passam pela correção
+    pós-OCR (``correcao_ocr``) antes do parser: "Freij6" vira "Freijó",
+    "Jucara" vira "Juçara". ``vocabulario=None`` usa o vocabulário padrão
+    (catálogo de exemplo + termos do domínio); passe ``corrigir=False``
+    para desligar.
     """
     if not tokens:
         return []
+    if corrigir:
+        from ..correcao_ocr import corrigir_tokens
+        tokens, _correcoes = corrigir_tokens(tokens, vocabulario)
     fonte = fonte or (f'OCR (p. {pagina}, imagem)' if pagina else 'OCR (imagem)')
     tokens = _filtrar_metainfo(tokens)
     if not tokens:

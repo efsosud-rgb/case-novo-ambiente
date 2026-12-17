@@ -6,6 +6,8 @@ Fluxo completo:
     publicar planilha.xlsx --revisao revisao.json --base precos.db [--exportar dir] [--api URL]
     reverter <versao> --base precos.db
     historico --base precos.db
+    perfis [--diretorio perfis]                # perfis de fornecedor guardados
+    monitoramento --base precos.db             # painel por período e por fornecedor
 
 Tudo offline e gratuito. ``python -m case_novo_ambiente <comando> --help``
 mostra as opções de cada comando.
@@ -35,14 +37,27 @@ def _catalogo_padrao():
 
 
 def cmd_processar(args):
+    from .util import FORNECEDOR
     catalogo = Catalogo.de_json(args.catalogo) if args.catalogo else _catalogo_padrao()
-    tabela = processar_arquivo(args.arquivo, catalogo=catalogo)
+    tabela = processar_arquivo(args.arquivo, catalogo=catalogo,
+                               fornecedor=args.fornecedor or FORNECEDOR,
+                               perfis_dir=args.perfis_dir)
     escreve_xlsx(tabela, args.saida)
     print(f'OK: {len(tabela.linhas)} linhas de preço em {args.saida}')
     print(f'    sem ressalva: {tabela.n_sem_ressalva} | '
           f'com ressalva: {len(tabela.linhas) - tabela.n_sem_ressalva} | '
           f'sem preço: {tabela.n_sem_preco}')
     print(f'    produtos: {tabela.n_produtos} | exceções: {len(tabela.excecoes)}')
+    if args.perfis_dir:
+        if tabela.perfil_usado:
+            print('    perfil do fornecedor usado '
+                  '(formato já conhecido).')
+        else:
+            print('    perfil do fornecedor criado '
+                  f'(guardado em {args.perfis_dir}).')
+        if tabela.perfil_mudou:
+            print('    ATENÇÃO: o formato mudou em relação ao perfil '
+                  'guardado — mudança registrada na auditoria do perfil.')
     for i, cf in enumerate(tabela.excecoes):
         print(f'    - [{cf.tipo}] {cf.onde}')
     return 0
@@ -162,10 +177,71 @@ def cmd_historico(args):
     return 0
 
 
+def cmd_perfis(args):
+    from .perfis import ArmazenamentoPerfis
+    armaz = ArmazenamentoPerfis(args.diretorio)
+    perfis = armaz.listar()
+    if not perfis:
+        print(f'Nenhum perfil guardado em {args.diretorio}.')
+        return 0
+    print(f'{len(perfis)} perfil(is) em {args.diretorio}:')
+    for p in perfis:
+        print(f'  {p.fornecedor}')
+        print(f'    arquivo: {p.tipo_arquivo or "-"} · parser: {p.parser or "-"} · '
+              f'layouts: {", ".join(p.layouts) or "-"}')
+        print(f'    tabelas processadas: {p.n_tabelas} · '
+              f'correspondências: {len(p.correspondencias)} · '
+              f'última atualização: {p.atualizado_em or "-"}')
+    return 0
+
+
+def cmd_monitoramento(args):
+    from . import metricas as mod_metricas
+    conn = conectar(args.base)
+    try:
+        p = mod_metricas.painel(conn, args.limiar_automaticas, args.limiar_tempo)
+        geral = p['geral']
+        if not geral['n_tabelas']:
+            print('Nenhuma tabela publicada ainda — sem métricas.')
+            return 0
+        print(f"Tabelas processadas: {geral['n_tabelas']} · "
+              f"linhas: {geral['linhas']} · "
+              f"preços publicados: {geral['publicadas']}")
+        print(f"% de linhas automáticas: {geral['pct_automaticas']:.0f}% · "
+              f"exceções por tabela: {geral['excecoes_por_tabela']:.1f} · "
+              f"tempo médio: {geral['tempo_medio_min']:.1f} min")
+        print()
+        print('Por fornecedor:')
+        for f, r in p['por_fornecedor'].items():
+            print(f"  {f}: {r['n_tabelas']} tabela(s), "
+                  f"{r['pct_automaticas']:.0f}% automáticas, "
+                  f"taxa de exceções {r['taxa_excecoes']:.0f}%, "
+                  f"{r['tempo_medio_min']:.1f} min/tabela, "
+                  f"{r['publicadas']} publicados")
+        print()
+        print('Por período:')
+        for periodo, r in p['por_periodo'].items():
+            print(f"  {periodo}: {r['n_tabelas']} tabela(s), "
+                  f"{r['pct_automaticas']:.0f}% automáticas, "
+                  f"{r['tempo_medio_min']:.1f} min/tabela, "
+                  f"{r['publicadas']} publicados")
+        print()
+        if p['alertas']:
+            print('Investigar:')
+            for a in p['alertas']:
+                print(f"  {a['fornecedor']}: {'; '.join(a['motivos'])}")
+        else:
+            print('Sem alertas: nenhum fornecedor abaixo do limiar.')
+    finally:
+        conn.close()
+    return 0
+
+
 def cmd_servir(args):
     from .web import servir as servir_web
     servir_web(porta=args.porta, base=args.base, diretorio=args.diretorio,
-               erp_endpoint=args.erp, erp_token=args.erp_token)
+               erp_endpoint=args.erp, erp_token=args.erp_token,
+               perfis_dir=args.perfis_dir)
     return 0
 
 
@@ -228,6 +304,10 @@ def build_parser():
     pp.add_argument('arquivo', help='PDF, XLSX, CSV, DOCX ou imagem')
     pp.add_argument('--saida', required=True, help='planilha XLSX de saída')
     pp.add_argument('--catalogo', help='catálogo JSON (padrão: exemplos/catalogo_exemplo.json)')
+    pp.add_argument('--fornecedor', default=None,
+                    help='nome do fornecedor (padrão: Oficina Modelo Móveis)')
+    pp.add_argument('--perfis-dir', default=None,
+                    help='diretório dos perfis de fornecedor (ex.: perfis)')
     pp.set_defaults(func=cmd_processar)
 
     pr = sub.add_parser('revisar', help='revisão humana das exceções')
@@ -267,6 +347,18 @@ def build_parser():
     pm.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
     pm.set_defaults(func=cmd_metricas)
 
+    pmo = sub.add_parser('monitoramento', help='painel: por período e por fornecedor, com alertas')
+    pmo.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
+    pmo.add_argument('--limiar-automaticas', type=float, default=80,
+                     help='%% de linhas automáticas abaixo da qual sinaliza investigar (padrão: 80)')
+    pmo.add_argument('--limiar-tempo', type=float, default=30,
+                     help='tempo médio por tabela em minutos acima do qual sinaliza investigar (padrão: 30)')
+    pmo.set_defaults(func=cmd_monitoramento)
+
+    ppr = sub.add_parser('perfis', help='lista os perfis de fornecedor guardados')
+    ppr.add_argument('--diretorio', default='perfis', help='diretório dos perfis (padrão: perfis)')
+    ppr.set_defaults(func=cmd_perfis)
+
     ps = sub.add_parser('servir', help='interface web de conferência (localhost)')
     ps.add_argument('--porta', type=int, default=8000, help='porta (padrão: 8000)')
     ps.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
@@ -276,6 +368,8 @@ def build_parser():
                     help='endpoint do ERP de demonstração para a publicação '
                          '(ex.: http://127.0.0.1:9000/api/precos)')
     ps.add_argument('--erp-token', default=None, help='token Bearer para o ERP')
+    ps.add_argument('--perfis-dir', default=None,
+                    help='diretório dos perfis de fornecedor (padrão: perfis/ dentro do diretório de trabalho)')
     ps.set_defaults(func=cmd_servir)
 
     pe = sub.add_parser('erp', help='ERP de demonstração (localhost)')
