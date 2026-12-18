@@ -48,7 +48,7 @@ class Interface:
     """O estado da interface: várias sessões de tabela, guardadas em disco."""
 
     def __init__(self, base='precos.db', diretorio=None, erp_endpoint=None,
-                 erp_token=None, perfis_dir=None):
+                 erp_token=None, perfis_dir=None, expiracao_sessoes_dias=7):
         self.base = base
         self.diretorio = Path(diretorio or tempfile.mkdtemp(prefix='case-web-'))
         self.diretorio.mkdir(parents=True, exist_ok=True)
@@ -56,6 +56,8 @@ class Interface:
         self.erp_token = erp_token
         self.perfis_dir = perfis_dir or str(self.diretorio / 'perfis')
         self.sessoes = GerenciadorSessoes(self.diretorio)
+        # sessões de tabela sem atividade há mais de N dias são removidas
+        self.sessoes.limpar_expiradas(dias=expiracao_sessoes_dias)
         self.sessao_atual = self.sessoes.mais_recente()
         self.erro = None
 
@@ -127,7 +129,8 @@ class Interface:
         caminho = self._dir(sessao) / nome
         caminho.write_bytes(dados)
         try:
-            tabela = processar_arquivo(caminho, perfis_dir=self.perfis_dir)
+            tabela = processar_arquivo(caminho, perfis_dir=self.perfis_dir,
+                                       base=self.base)
         except Exception as exc:  # erro de leitura/extração
             self.erro = f'Não consegui processar {nome}: {exc}'
             sessao.erro = self.erro
@@ -225,7 +228,7 @@ class Interface:
         mod_revisao.salvar_decisoes(decisoes, revisao)
         if sessao.status != STATUS_PUBLICADA:
             sessao.status = STATUS_EM_CONFERENCIA
-            self.sessoes.salvar(sessao)
+        self.sessoes.tocar(sessao)
         return decisoes[chave]
 
     # -- publicação --------------------------------------------------
@@ -263,7 +266,7 @@ class Interface:
             conn.close()
         sessao.ultima_publicacao = asdict(pub)
         sessao.status = STATUS_PUBLICADA
-        self.sessoes.salvar(sessao)
+        self.sessoes.tocar(sessao)
         return pub
 
     # -- histórico, monitoramento e consulta -------------------------

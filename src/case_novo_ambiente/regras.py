@@ -10,11 +10,16 @@ Regras:
   2. Monotonicidade das grades: Grade 1 < Grade 2 < Grade 3 < Grade 4 < Couro.
      Quebra de ordem = preço suspeito, com palpite (dígito faltando).
   3. Preço ausente ("sob consulta" / "—") fica em branco, nunca zero.
+  4. Preço fora do padrão em relação ao histórico (``valida_contra_historico``):
+     diverge do último preço publicado além do limiar (±30%) = possível
+     dígito trocado no OCR ou na digitação. Não corrige nada — sinaliza.
 """
 import re
 
 from .modelos import Excecao
 from .util import fmt_brl, parse_brl
+
+LIMIAR_HISTORICO_PADRAO = 0.30
 
 
 def aplica_correcoes(itens_grade, itens_lista, correcoes, excecoes):
@@ -107,3 +112,41 @@ def valida_precos(linhas, excecoes):
                     detalhe=motivo + '.',
                     acao='Deixar o preço em branco na planilha e pedir o valor ao '
                          'fornecedor; não publicar como zero.'))
+
+
+def valida_contra_historico(linhas, excecoes, conn, limiar=LIMIAR_HISTORICO_PADRAO):
+    """Preço fora do padrão em relação ao último preço publicado.
+
+    Para cada linha com preço, compara com o último preço publicado do
+    mesmo produto (código + variação). Divergência além do limiar
+    (padrão ±30%) vira exceção 'Preço fora do padrão (histórico)' e a
+    linha ganha a flag 'PREÇO FORA DO PADRÃO' — ela só é publicada com
+    decisão humana (o status vira ATENÇÃO). Sem histórico para o produto,
+    não há o que comparar e a linha segue normal. Linhas já marcadas
+    'PREÇO SUSPEITO' não são repetidas: a monotonicidade já as pegou.
+
+    É o que pega o dígito trocado que a correção pós-OCR não toca: um
+    preço lido como R$ 1.389,00 quando o último publicado era
+    R$ 13.890,00 cai 90% — fora do limiar. Um reajuste legítimo dentro
+    do limiar (ex.: +10%) não é sinalizado.
+    """
+    from .base_precos import preco_anterior
+    for ln in linhas:
+        if ln.preco is None or 'PREÇO SUSPEITO' in ln.flags:
+            continue
+        anterior = preco_anterior(conn, ln.codigo, ln.variacao)
+        if anterior is None or not anterior.get('preco'):
+            continue
+        antigo = anterior['preco']
+        variacao_pct = (ln.preco - antigo) / antigo
+        if abs(variacao_pct) > limiar:
+            ln.flags.append('PREÇO FORA DO PADRÃO')
+            excecoes.append(Excecao(
+                tipo='Preço fora do padrão (histórico)',
+                onde=f'{ln.codigo} · {ln.variacao}',
+                detalhe=(f'Último preço publicado: R$ {fmt_brl(antigo)} '
+                         f'(versão {anterior.get("versao")}). Novo preço: '
+                         f'R$ {fmt_brl(ln.preco)} — variação de '
+                         f'{variacao_pct:+.0%}.'),
+                acao='Confirmar com o fornecedor antes de publicar: pode ser '
+                     'dígito trocado no OCR ou na digitação, ou um reajuste real.'))

@@ -38,7 +38,8 @@ class LinhaPreco:
     def status(self):
         if not self.flags:
             return 'OK'
-        if any('SUSPEITO' in f or 'SEM PREÇO' in f for f in self.flags):
+        if any('SUSPEITO' in f or 'SEM PREÇO' in f or 'FORA DO PADRÃO' in f
+               for f in self.flags):
             return 'ATENÇÃO'
         return 'OK (com nota)'
 

@@ -34,15 +34,40 @@ def rodar(args, nome):
 
 
 def get(url):
-    with urllib.request.urlopen(url, timeout=10) as r:
+    req = urllib.request.Request(url, headers=COOKIE)
+    with urllib.request.urlopen(req, timeout=10) as r:
         return r.read().decode('utf-8')
 
 
 def post(url, dados, tipo):
     req = urllib.request.Request(url, data=dados, method='POST')
     req.add_header('Content-Type', tipo)
+    for k, v in COOKIE.items():
+        req.add_header(k, v)
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode('utf-8')
+
+
+COOKIE = {}
+
+
+def login(usuario, senha):
+    """Login na interface web; guarda o cookie de sessão para os próximos
+    requests. Sem ele, a interface redireciona para /login."""
+    import http.client
+    dados = urllib.parse.urlencode(
+        {'usuario': usuario, 'senha': senha}).encode()
+    conn = http.client.HTTPConnection('127.0.0.1', 8000, timeout=10)
+    conn.request('POST', '/login', body=dados, headers={
+        'Content-Type': 'application/x-www-form-urlencoded'})
+    resp = conn.getresponse()
+    cookie = resp.headers.get('Set-Cookie', '')
+    status = resp.status
+    resp.read()
+    conn.close()
+    assert status == 303, f'login devia redirecionar, veio {status}'
+    assert 'sessao_web=' in cookie, 'o login devia devolver o cookie'
+    COOKIE['Cookie'] = cookie.split(';')[0]
 
 
 def esperar(url, tentativas=30):
@@ -63,6 +88,12 @@ try:
     assert esperar('http://127.0.0.1:9000/'), 'ERP não subiu'
     assert esperar('http://127.0.0.1:8000/'), 'WEB não subiu'
     print('Ambos os servidores no ar.')
+
+    # 0. login (demo / demo): sem cookie, a interface mostra a página de login
+    sem_cookie = get('http://127.0.0.1:8000/')
+    assert 'Entrar' in sem_cookie, 'sem login devia mostrar a página de login'
+    login('demo', 'demo')
+    print('Login demo/demo OK.')
 
     # 1. upload do PDF de exemplo
     corpo = (b'--limite\r\n'

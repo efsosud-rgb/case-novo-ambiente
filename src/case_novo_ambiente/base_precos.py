@@ -155,6 +155,25 @@ def preco_vigente(conn, codigo, variacao=None, data=None):
     return dict(row) if row else None
 
 
+def preco_anterior(conn, codigo, variacao=None):
+    """Último preço publicado de um produto (para a validação de histórico).
+
+    Tenta a variação exata e, se não achar, por prefixo da grade
+    ('Grade 2 — Bouclé e chenille' -> 'Grade 2'), como a consulta da
+    interface web. Devolve o dict da linha ou None.
+    """
+    p = preco_vigente(conn, codigo, variacao)
+    if p is not None or not variacao:
+        return p
+    grade = variacao.split(' — ')[0]
+    row = conn.execute(
+        'SELECT * FROM precos WHERE codigo = ? AND variacao LIKE ? '
+        'AND versao = (SELECT MAX(versao) FROM precos WHERE codigo = ?) '
+        'ORDER BY variacao LIMIT 1',
+        (codigo, grade + '%', codigo)).fetchone()
+    return dict(row) if row else None
+
+
 def listar_versoes(conn):
     """Lista as versões (mais recente primeiro), como lista de dicts."""
     rows = conn.execute(

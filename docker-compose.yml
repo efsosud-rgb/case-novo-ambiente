@@ -1,0 +1,60 @@
+# Case Novo Ambiente: interface web de conferência + ERP de demonstração.
+#
+#   docker compose up --build
+#
+# Depois, no navegador:
+#   interface web: http://localhost:8000/ (login demo / demo)
+#   ERP:           http://localhost:9000/
+#
+# A base SQLite, as sessões e os perfis vivem no volume "dados" — parar
+# e subir de novo não apaga nada. Para trocar o login de demonstração,
+# edite CASE_WEB_USUARIO e CASE_WEB_SENHA abaixo (nunca use demo/demo
+# fora de uma demonstração local).
+services:
+  erp:
+    build: .
+    command:
+      - python
+      - -m
+      - case_novo_ambiente
+      - erp
+      - --porta
+      - "9000"
+      - --host
+      - 0.0.0.0
+      - --base
+      - /dados/erp.db
+    ports:
+      - "9000:9000"
+    volumes:
+      - dados:/dados
+
+  web:
+    build: .
+    command:
+      - python
+      - -m
+      - case_novo_ambiente
+      - servir
+      - --porta
+      - "8000"
+      - --host
+      - 0.0.0.0
+      - --base
+      - /dados/precos.db
+      - --diretorio
+      - /dados/web
+      - --erp
+      - http://erp:9000/api/precos
+    ports:
+      - "8000:8000"
+    volumes:
+      - dados:/dados
+    environment:
+      - CASE_WEB_USUARIO=demo
+      - CASE_WEB_SENHA=demo
+    depends_on:
+      - erp
+
+volumes:
+  dados:

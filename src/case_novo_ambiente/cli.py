@@ -41,7 +41,8 @@ def cmd_processar(args):
     catalogo = Catalogo.de_json(args.catalogo) if args.catalogo else _catalogo_padrao()
     tabela = processar_arquivo(args.arquivo, catalogo=catalogo,
                                fornecedor=args.fornecedor or FORNECEDOR,
-                               perfis_dir=args.perfis_dir)
+                               perfis_dir=args.perfis_dir, base=args.base,
+                               limiar_historico=args.limiar_historico)
     escreve_xlsx(tabela, args.saida)
     print(f'OK: {len(tabela.linhas)} linhas de preço em {args.saida}')
     print(f'    sem ressalva: {tabela.n_sem_ressalva} | '
@@ -68,11 +69,13 @@ def cmd_revisar(args):
     if args.decisoes:
         decisoes = carregar_decisoes(args.decisoes)
     elif args.aprovar_todas:
-        # aprova tudo que não é suspeito nem sem preço; esses ficam pendentes
+        # aprova tudo que não é suspeito, sem preço nem fora do padrão;
+        # esses ficam pendentes
         alvo = linhas_para_revisao(linhas, excecoes)
         decisoes = {}
         for ln in alvo:
-            if any('SUSPEITO' in f or 'SEM PREÇO' in f for f in ln.flags):
+            if any('SUSPEITO' in f or 'SEM PREÇO' in f or 'FORA DO PADRÃO' in f
+                   for f in ln.flags):
                 continue
             decisoes[ln.chave] = Decisao(chave=ln.chave, decisao='aprovar',
                                          por=args.por)
@@ -239,15 +242,61 @@ def cmd_monitoramento(args):
 
 def cmd_servir(args):
     from .web import servir as servir_web
+    from .web.autenticacao import Autenticador
+    autenticador = None
+    if args.sem_autenticacao:
+        print('AVISO: interface sem login — qualquer um com acesso à porta '
+              'vê todas as tabelas. Só use em demonstração local.')
+    else:
+        autenticador = Autenticador(usuario=args.usuario, senha=args.senha,
+                                    arquivo=args.credenciais)
+        if autenticador.demo:
+            print('AVISO: login de demonstração ativo (usuário demo / senha '
+                  'demo). Troque as credenciais em produção — variáveis '
+                  'CASE_WEB_USUARIO e CASE_WEB_SENHA, arquivo --credenciais '
+                  'ou --usuario/--senha.')
     servir_web(porta=args.porta, base=args.base, diretorio=args.diretorio,
                erp_endpoint=args.erp, erp_token=args.erp_token,
-               perfis_dir=args.perfis_dir)
+               perfis_dir=args.perfis_dir, host=args.host,
+               autenticador=autenticador,
+               expiracao_sessoes_dias=args.expiracao_sessoes_dias)
     return 0
 
 
 def cmd_erp(args):
     from .erp import servir as servir_erp
-    servir_erp(porta=args.porta, base=args.base)
+    servir_erp(porta=args.porta, base=args.base, host=args.host)
+    return 0
+
+
+def cmd_backup(args):
+    from .backup import fazer_backup
+    try:
+        destino = fazer_backup(args.base, args.saida)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f'Erro: {exc}')
+        return 1
+    print(f'Backup da base {args.base} salvo em {destino}.')
+    return 0
+
+
+def cmd_restaurar(args):
+    from .backup import restaurar
+    if not args.sim:
+        resp = input(f'Restaurar {args.backup} em {args.base}? '
+                     'A base atual será preservada como .bak. [s/N] '
+                     ).strip().lower()
+        if resp not in ('s', 'sim', 'y', 'yes'):
+            print('Restauração cancelada — nada foi alterado.')
+            return 1
+    try:
+        destino, preservado = restaurar(args.backup, args.base)
+    except (FileNotFoundError, ValueError) as exc:
+        print(f'Erro: {exc}')
+        return 1
+    print(f'Base restaurada de {args.backup} em {destino}.')
+    if preservado:
+        print(f'A base anterior foi preservada em {preservado}.')
     return 0
 
 
@@ -308,6 +357,13 @@ def build_parser():
                     help='nome do fornecedor (padrão: Oficina Modelo Móveis)')
     pp.add_argument('--perfis-dir', default=None,
                     help='diretório dos perfis de fornecedor (ex.: perfis)')
+    pp.add_argument('--base', default=None,
+                    help='base SQLite com preços já publicados: compara cada '
+                         'preço com o último publicado (padrão: sem comparação)')
+    pp.add_argument('--limiar-historico', type=float, default=None,
+                    help='divergência em relação ao histórico, em fração, '
+                         'acima da qual a linha vai para a conferência '
+                         '(padrão: 0.30 = ±30%%)')
     pp.set_defaults(func=cmd_processar)
 
     pr = sub.add_parser('revisar', help='revisão humana das exceções')
@@ -361,6 +417,8 @@ def build_parser():
 
     ps = sub.add_parser('servir', help='interface web de conferência (localhost)')
     ps.add_argument('--porta', type=int, default=8000, help='porta (padrão: 8000)')
+    ps.add_argument('--host', default='127.0.0.1',
+                    help='interface de rede (padrão: 127.0.0.1; use 0.0.0.0 no Docker)')
     ps.add_argument('--base', default='precos.db', help='base SQLite (padrão: precos.db)')
     ps.add_argument('--diretorio', default=None,
                     help='diretório de trabalho dos uploads (padrão: temporário)')
@@ -370,12 +428,37 @@ def build_parser():
     ps.add_argument('--erp-token', default=None, help='token Bearer para o ERP')
     ps.add_argument('--perfis-dir', default=None,
                     help='diretório dos perfis de fornecedor (padrão: perfis/ dentro do diretório de trabalho)')
+    ps.add_argument('--usuario', default=None,
+                    help='usuário do login (padrão: variável CASE_WEB_USUARIO, ou demo)')
+    ps.add_argument('--senha', default=None,
+                    help='senha do login (padrão: variável CASE_WEB_SENHA, ou demo)')
+    ps.add_argument('--credenciais', default=None,
+                    help='arquivo JSON com {"usuario": "...", "senha": "..."}')
+    ps.add_argument('--sem-autenticacao', action='store_true',
+                    help='desliga o login (só para demonstração local)')
+    ps.add_argument('--expiracao-sessoes-dias', type=int, default=7,
+                    help='sessões de tabela sem atividade há mais de N dias são '
+                         'removidas ao iniciar (padrão: 7)')
     ps.set_defaults(func=cmd_servir)
 
     pe = sub.add_parser('erp', help='ERP de demonstração (localhost)')
     pe.add_argument('--porta', type=int, default=9000, help='porta (padrão: 9000)')
+    pe.add_argument('--host', default='127.0.0.1',
+                    help='interface de rede (padrão: 127.0.0.1; use 0.0.0.0 no Docker)')
     pe.add_argument('--base', default='erp.db', help='base SQLite do ERP (padrão: erp.db)')
     pe.set_defaults(func=cmd_erp)
+
+    pb = sub.add_parser('backup', help='cópia consistente da base SQLite')
+    pb.add_argument('--base', default='precos.db', help='base a copiar (padrão: precos.db)')
+    pb.add_argument('--saida', required=True, help='arquivo do backup (ex.: backup.db)')
+    pb.set_defaults(func=cmd_backup)
+
+    pr2 = sub.add_parser('restaurar', help='restaura um backup (a base atual vira .bak)')
+    pr2.add_argument('--backup', required=True, help='arquivo do backup')
+    pr2.add_argument('--base', default='precos.db', help='base a restaurar (padrão: precos.db)')
+    pr2.add_argument('--sim', action='store_true',
+                     help='não pede confirmação')
+    pr2.set_defaults(func=cmd_restaurar)
 
     pc = sub.add_parser('catalogo', help='lista o catálogo interno de produtos')
     pc.add_argument('--arquivo', help='catálogo JSON (padrão: o de exemplo)')

@@ -31,13 +31,40 @@ button:disabled{opacity:.5;cursor:not-allowed}
 """
 
 
-def _base(titulo, corpo):
+def _base(titulo, corpo, usuario=None):
+    nav = ('<nav><a href="/">Conferência</a>'
+           '<a href="/historico">Histórico</a>'
+           '<a href="/monitoramento">Monitoramento</a>')
+    if usuario:
+        nav += (f'<span class="muted" style="float:right">logado como '
+                f'{html.escape(usuario)} · '
+                f'<form method="post" action="/sair" class="inline">'
+                f'<button type="submit">Sair</button></form></span>')
+    nav += '</nav>'
     return ('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
             f'<title>{html.escape(titulo)}</title><style>{CSS}</style></head>'
-            f'<body><nav><a href="/">Conferência</a>'
-            f'<a href="/historico">Histórico</a>'
-            f'<a href="/monitoramento">Monitoramento</a></nav>'
+            f'<body>{nav}'
             f'<h1>{html.escape(titulo)}</h1>{corpo}</body></html>')
+
+
+def pagina_login(erro=None, demo=False):
+    """Formulário de login da interface de conferência."""
+    corpo = ''
+    if erro:
+        corpo += f'<div class="erro">{html.escape(erro)}</div>'
+    if demo:
+        corpo += ('<div class="aviso">Login de demonstração: usuário '
+                  '<strong>demo</strong>, senha <strong>demo</strong>. '
+                  'Troque as credenciais em produção — variáveis '
+                  'CASE_WEB_USUARIO e CASE_WEB_SENHA, arquivo --credenciais '
+                  'ou --usuario/--senha.</div>')
+    corpo += ('<form method="post" action="/login">'
+              '<label>Usuário <input type="text" name="usuario" '
+              'required autofocus></label><br><br>'
+              '<label>Senha <input type="password" name="senha" '
+              'required></label><br><br>'
+              '<button type="submit">Entrar</button></form>')
+    return _base('Entrar — conferência de tabelas de preço', corpo)
 
 
 def _form_upload():
@@ -48,7 +75,7 @@ def _form_upload():
             '<button type="submit">Enviar e processar</button></form>')
 
 
-def pagina_lista_sessoes(sessoes, erro=None):
+def pagina_lista_sessoes(sessoes, erro=None, usuario=None):
     """Página inicial: upload e a lista de todas as tabelas (sessões)."""
     corpo = ''
     if erro:
@@ -58,7 +85,7 @@ def pagina_lista_sessoes(sessoes, erro=None):
         corpo += ('<p class="muted">Envie a tabela do fornecedor para começar. '
                   'O app lê o arquivo, gera a planilha e mostra as linhas '
                   'que precisam de conferência humana.</p>')
-        return _base('Conferência de tabelas de preço', corpo)
+        return _base('Conferência de tabelas de preço', corpo, usuario)
     corpo += '<h2>Tabelas</h2>'
     corpo += ('<table><tr><th>Arquivo</th><th>Fornecedor</th>'
               '<th>Recebida em</th><th>Status</th><th></th></tr>')
@@ -72,7 +99,7 @@ def pagina_lista_sessoes(sessoes, erro=None):
             corpo += (f'<tr><td colspan="5" class="erro">'
                       f'{html.escape(s.erro)}</td></tr>')
     corpo += '</table>'
-    return _base('Conferência de tabelas de preço', corpo)
+    return _base('Conferência de tabelas de preço', corpo, usuario)
 
 
 def _fmt_preco(preco):
@@ -101,7 +128,7 @@ def _linha_tabela(ln, decisao=None):
             f'<td>{badge} {html.escape(ln.observacoes)}{dec}</td></tr>')
 
 
-def pagina_tabela(est):
+def pagina_tabela(est, usuario=None):
     """Página de uma sessão: resumo, fila de conferência, linhas, publicar."""
     corpo = ''
     if est.get('erro'):
@@ -110,7 +137,7 @@ def pagina_tabela(est):
     if not est.get('tem_tabela'):
         corpo += ('<p class="muted">Esta tabela não existe ou ainda não foi '
                   'processada.</p>')
-        return _base('Conferência de tabelas de preço', corpo)
+        return _base('Conferência de tabelas de preço', corpo, usuario)
     sessao_id = est['sessao_id']
     corpo += (f'<p><strong>Arquivo:</strong> {html.escape(est["arquivo"])} '
               f'· recebido em {html.escape(est["recebido_em"] or "")} · '
@@ -194,23 +221,23 @@ def pagina_tabela(est):
               f'<p class="muted">Publicar grava os aprovados na base SQLite '
               f'(nova versão) e, se o ERP de demonstração estiver configurado, '
               f'envia os preços para ele.</p>')
-    return _base('Conferência de tabelas de preço', corpo)
+    return _base('Conferência de tabelas de preço', corpo, usuario)
 
 
-def pagina_inicial(est):
+def pagina_inicial(est, usuario=None):
     """Compatibilidade: a sessão atual, ou a lista quando não há sessão."""
     if est.get('tem_tabela'):
-        return pagina_tabela(est)
-    return pagina_lista_sessoes([], erro=est.get('erro'))
+        return pagina_tabela(est, usuario)
+    return pagina_lista_sessoes([], erro=est.get('erro'), usuario=usuario)
 
 
-def pagina_monitoramento(painel):
+def pagina_monitoramento(painel, usuario=None):
     """Painel: geral, por fornecedor, por período e alertas."""
     corpo = ''
     geral = painel['geral']
     if not geral['n_tabelas']:
         corpo += '<p class="muted">Nenhuma tabela publicada ainda.</p>'
-        return _base('Monitoramento', corpo)
+        return _base('Monitoramento', corpo, usuario)
     corpo += (f'<p><strong>{geral["n_tabelas"]} tabela(s)</strong> · '
               f'{geral["linhas"]} linha(s) · '
               f'{geral["pct_automaticas"]:.0f}% automáticas · '
@@ -252,10 +279,10 @@ def pagina_monitoramento(painel):
                   f'<td>{r["tempo_medio_min"]:.1f} min</td>'
                   f'<td>{r["publicadas"]}</td></tr>')
     corpo += '</table>'
-    return _base('Monitoramento', corpo)
+    return _base('Monitoramento', corpo, usuario)
 
 
-def pagina_historico(hist, consulta=None):
+def pagina_historico(hist, consulta=None, usuario=None):
     """Versões, auditoria, métricas e consulta de preço vigente."""
     corpo = ''
     if hist.get('ultima_publicacao'):
@@ -342,4 +369,4 @@ def pagina_historico(hist, consulta=None):
                       f'<td>{html.escape(ev["detalhe"] or "")}</td>'
                       f'<td>{ev["versao"] or ""}</td></tr>')
         corpo += '</table>'
-    return _base('Histórico — versões, auditoria e métricas', corpo)
+    return _base('Histórico — versões, auditoria e métricas', corpo, usuario)

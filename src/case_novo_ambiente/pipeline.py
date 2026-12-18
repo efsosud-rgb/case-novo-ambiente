@@ -262,14 +262,21 @@ def _processar_imagem(caminho, catalogo=None):
 
 
 def processar_arquivo(caminho, catalogo=None, fornecedor=FORNECEDOR,
-                      tabela_n=TABELA_N, vigencia=VIGENCIA, perfis_dir=None):
+                      tabela_n=TABELA_N, vigencia=VIGENCIA, perfis_dir=None,
+                      base=None, limiar_historico=None):
     """Processa qualquer arquivo e devolve uma Tabela (linhas + exceções).
 
     Com ``perfis_dir``, o formato do fornecedor é lembrado: o perfil
     guardado é usado (correspondências já decididas) e atualizado com o
     que esta tabela ensinou. ``tabela.perfil_usado`` diz se o perfil já
     existia; ``tabela.perfil_mudou`` diz se o formato mudou.
+
+    Com ``base`` (caminho da base SQLite ou conexão), cada preço é
+    comparado com o último preço publicado do mesmo produto: divergência
+    além de ``limiar_historico`` (padrão ±30%) vira exceção 'Preço fora
+    do padrão (histórico)'. Sem base, não há histórico para comparar.
     """
+    from .regras import LIMIAR_HISTORICO_PADRAO
     caminho = Path(caminho)
     tipo = detectar_tipo(caminho)
     perfil = None
@@ -288,6 +295,17 @@ def processar_arquivo(caminho, catalogo=None, fornecedor=FORNECEDOR,
         linhas, excecoes, info = _processar_imagem(caminho, catalogo)
     else:
         raise ValueError(f'Tipo não suportado: {tipo}')
+    if base is not None:
+        from .base_precos import conectar
+        conn = base if hasattr(base, 'execute') else conectar(base)
+        try:
+            regras.valida_contra_historico(
+                linhas, excecoes, conn,
+                limiar=(LIMIAR_HISTORICO_PADRAO if limiar_historico is None
+                        else limiar_historico))
+        finally:
+            if conn is not base:
+                conn.close()
     tabela = Tabela(fornecedor=fornecedor, numero=tabela_n, vigencia=vigencia,
                     arquivo_origem=str(caminho), tipo_arquivo=tipo,
                     linhas=linhas, excecoes=excecoes,

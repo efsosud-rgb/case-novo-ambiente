@@ -13,8 +13,9 @@ Decisões possíveis por exceção:
 Linhas sem nenhuma exceção são aprovadas automaticamente. Linhas com
 ressalvas informativas ("OK (com nota)": correção aplicada, preço sem
 centavos, promoção) também seguem — a nota fica registrada na planilha.
-Só as linhas com status ATENÇÃO (PREÇO SUSPEITO ou SEM PREÇO) ficam
-pendentes sem decisão explícita: essas nunca são publicadas no escuro.
+Só as linhas com status ATENÇÃO (PREÇO SUSPEITO, SEM PREÇO ou PREÇO FORA
+DO PADRÃO) ficam pendentes sem decisão explícita: essas nunca são
+publicadas no escuro.
 """
 import json
 from datetime import datetime

@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS precos_erp (
     fornecedor TEXT,
     tabela_n TEXT,
     vigencia_de TEXT,
-    vigencia_ate TEXT
+    vigencia_ate TEXT,
+    publicado_por TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_erp_codigo ON precos_erp(codigo, variacao, id);
 """
@@ -73,10 +74,11 @@ class ERP:
         self.conn = sqlite3.connect(caminho, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
-        # migração: bases criadas antes da vigência não têm as colunas
+        # migração: bases criadas antes da vigência / do publicado_por
+        # não têm as colunas
         cols = {r[1] for r in
                 self.conn.execute('PRAGMA table_info(precos_erp)')}
-        for col in ('vigencia_de', 'vigencia_ate'):
+        for col in ('vigencia_de', 'vigencia_ate', 'publicado_por'):
             if col not in cols:
                 self.conn.execute(
                     f'ALTER TABLE precos_erp ADD COLUMN {col} TEXT')
@@ -85,7 +87,8 @@ class ERP:
     def close(self):
         self.conn.close()
 
-    def receber(self, linhas, versao=None, fornecedor='', tabela_n=''):
+    def receber(self, linhas, versao=None, fornecedor='', tabela_n='',
+                publicado_por=''):
         """Grava as linhas recebidas (com vigência). Devolve quantas foram."""
         agora = _agora()
         n = 0
@@ -93,11 +96,12 @@ class ERP:
             self.conn.execute(
                 'INSERT INTO precos_erp (quando, codigo, produto, variacao, '
                 'preco, versao, fornecedor, tabela_n, vigencia_de, '
-                'vigencia_ate) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                'vigencia_ate, publicado_por) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                 (agora, ln.get('codigo'), ln.get('produto'),
                  ln.get('variacao'), ln.get('preco'), versao,
                  fornecedor or ln.get('fonte', ''), tabela_n,
-                 ln.get('vigencia_de') or '', ln.get('vigencia_ate') or ''))
+                 ln.get('vigencia_de') or '', ln.get('vigencia_ate') or '',
+                 publicado_por))
             n += 1
         self.conn.commit()
         return n
@@ -142,6 +146,7 @@ class ERP:
         """
         rows = self.conn.execute(
             'SELECT codigo, produto, variacao, preco, quando, versao, '
+            'fornecedor, tabela_n, publicado_por, '
             'vigencia_de, vigencia_ate '
             'FROM precos_erp WHERE id IN '
             '(SELECT MAX(id) FROM precos_erp '
@@ -161,6 +166,9 @@ def _pagina_html(erp):
         f'<td>{p["preco"] if p["preco"] is not None else "—"}</td>'
         f'<td>{p.get("vigencia_de") or ""}'
         f'{" até " + p["vigencia_ate"] if p.get("vigencia_ate") else ""}</td>'
+        f'<td>{p.get("fornecedor") or ""}'
+        f'{" · tabela " + p["tabela_n"] if p.get("tabela_n") else ""}</td>'
+        f'<td>{p.get("publicado_por") or ""}</td>'
         f'<td>{p["quando"]}</td></tr>'
         for p in precos)
     return ('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">'
@@ -182,7 +190,8 @@ def _pagina_html(erp):
             'R$ 1.650,00 a partir de 01/02/2027). Sem data, vale o último '
             'preço recebido.</p>'
             '<table><tr><th>Código</th><th>Produto</th><th>Variação</th>'
-            '<th>Preço (R$)</th><th>Vigência</th><th>Recebido em</th></tr>'
+            '<th>Preço (R$)</th><th>Vigência</th><th>Fornecedor · tabela</th>'
+            '<th>Publicado por</th><th>Recebido em</th></tr>'
             f'{linhas}</table></body></html>')
 
 
@@ -239,7 +248,8 @@ def criar_handler(erp):
             linhas = dados.get('linhas') or []
             n = erp.receber(linhas, versao=dados.get('versao'),
                             fornecedor=dados.get('fornecedor', ''),
-                            tabela_n=dados.get('tabela_n', ''))
+                            tabela_n=dados.get('tabela_n', ''),
+                            publicado_por=dados.get('publicado_por', ''))
             self._responder(200, json.dumps(
                 {'recebidas': n, 'status': 'ok'}, ensure_ascii=False),
                 'application/json')

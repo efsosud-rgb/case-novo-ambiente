@@ -70,6 +70,14 @@ PDF / XLSX / CSV / DOCX / imagem
 - **Auditoria e reversão.** Cada publicação é uma versão e registra quem
   aprovou, quando e qual versão da tabela. Reverter cria uma nova versão
   com o conteúdo da anterior — o histórico nunca é apagado.
+- **Pronto para produção.** A interface web pede login (usuário e senha,
+  configuráveis por ambiente, arquivo ou argumentos; padrão de
+  demonstração `demo`/`demo`), as sessões de navegador expiram em 8h e
+  as sessões de tabela sem atividade em 7 dias. O preço extraído é
+  validado contra o último preço publicado (±30%, configurável) — um
+  dígito trocado pelo OCR vira exceção, não preço publicado. A base tem
+  backup e restauração pela CLI, e o pacote roda com `docker compose
+  up` (web + ERP, volume para a base e as sessões).
 
 ## Resultado no PDF de exemplo
 
@@ -159,9 +167,14 @@ python -m case_novo_ambiente servir --porta 8000 --base precos.db \
 Depois, no navegador, em http://127.0.0.1:8000/:
 
 > A interface e o ERP usam **só a biblioteca padrão** (`http.server`) —
-> nenhuma dependência nova. Roda tudo em `localhost`, sem autenticação:
-> é demonstração, não produção.
+> nenhuma dependência nova. A interface **pede login**: o padrão de
+> demonstração é usuário `demo`, senha `demo`. **Troque as
+> credenciais em produção** (ver "Autenticação e expiração de sessão"
+> abaixo) — `demo`/`demo` é só para demonstração local.
 
+0. **Faça login** com usuário `demo` e senha `demo`. Sem login, a
+   interface mostra só a página de login; as decisões e publicações
+   registram quem as fez.
 1. **Envie o PDF de exemplo** (`tests/fixtures/Case_IA_Tabela_de_Precos_Exemplo.pdf`).
    O app processa e mostra **105 linhas**, com as exceções em destaque.
 2. **Fila de conferência (9 linhas):** cada uma mostra o que foi
@@ -330,13 +343,118 @@ python -m case_novo_ambiente monitoramento --base precos.db \
 
 O painel também está na aba "Monitoramento" da interface web.
 
+## Validação de preço contra o histórico
+
+A correção pós-OCR não toca em preços: se o OCR trocar um dígito de
+preço, só a conferência humana pegava. Agora há uma regra a mais. Quando
+a tabela é processada **com a base SQLite** (a interface web sempre
+usa, o terminal usa com `--base`), cada preço extraído é comparado com
+o último preço publicado do mesmo produto (mesmo código + variação):
+
+- diverge além do limiar (**padrão ±30%**) → a linha vai para a fila de
+  conferência como exceção **"Preço fora do padrão (histórico)"**, com o
+  preço anterior e a variação percentual mostrados (ex.: R$ 13.890,00
+  lido como R$ 1.389,00 é uma queda de −90% — sinalizado);
+- dentro do limiar → a linha segue normal (um reajuste legítimo de +10%
+  não é sinalizado);
+- **sem histórico** para o produto → não há o que comparar, a linha
+  segue normal;
+- uma linha já sinalizada por outra regra (ex.: "Preço suspeito") não é
+  sinalizada de novo.
+
+O limiar é configurável:
+
+```bash
+python -m case_novo_ambiente processar tabela.xlsx --saida saida.xlsx \
+    --base precos.db --limiar-historico 0.2
+```
+
+A comparação é pelo prefixo da variação ("Grade 2" casa com
+"Grade 2 — Bouclé e chenille"), e a busca é feita na base por código +
+variação, com fallback pelo código.
+
+## Autenticação e expiração de sessão
+
+A interface web pede login. As credenciais podem vir de (nesta ordem de
+precedência): argumentos `--usuario`/`--senha` do `servir`, variáveis de
+ambiente `CASE_WEB_USUARIO` / `CASE_WEB_SENHA`, ou arquivo JSON
+`--credenciais` (`{"usuario": "...", "senha": "..."}`). Sem nenhuma
+delas, vale o padrão de demonstração **usuário `demo`, senha `demo`** —
+e o servidor imprime um aviso de que o padrão não é para produção.
+
+```bash
+# produção local: credenciais próprias
+CASE_WEB_USUARIO=eric CASE_WEB_SENHA='senha-forte' \
+    python -m case_novo_ambiente servir --porta 8000 --base precos.db
+
+# ou por arquivo JSON
+python -m case_novo_ambiente servir --credenciais credenciais.json
+
+# sem autenticação (só para demonstração rápida em rede local fechada)
+python -m case_novo_ambiente servir --sem-autenticacao
+```
+
+- **Sessão de navegador:** ao logar, o servidor emite um token
+  aleatório (cookie `sessao_web`, `HttpOnly`, válido por **8 horas**).
+  Sem cookie válido, qualquer página redireciona para `/login`; o botão
+  "Sair" invalida o token. A senha é guardada como hash PBKDF2
+  (SHA-256, 100 mil iterações, salt aleatório) — nunca em texto claro.
+- **Sessão de tabela:** cada upload abre uma sessão em
+  `/tabela/<id>`, com estado em disco. Sessões sem atividade por
+  **7 dias** são removidas ao iniciar o servidor
+  (`--expiracao-sessoes-dias` muda o prazo). As decisões e publicações
+  registram quem as fez (o usuário logado, ou `web` sem autenticação).
+
+## Docker
+
+O `Dockerfile` e o `docker-compose.yml` sobem a interface web e o ERP
+de demonstração com um único comando. A base SQLite, as sessões e os
+perfis vivem no volume `dados` — parar e subir de novo não apaga nada.
+
+```bash
+docker compose up --build
+```
+
+- Interface web: http://localhost:8000/ (login `demo` / `demo` — troque
+  `CASE_WEB_USUARIO` e `CASE_WEB_SENHA` no `docker-compose.yml` antes de
+  expor a porta);
+- ERP: http://localhost:9000/.
+
+Sem Docker, o fluxo é o da seção "Demonstração" acima (dois processos
+`python -m case_novo_ambiente ...` com o venv ativo). O build do Docker
+**não foi testado** nesta máquina (o Docker não está instalado aqui);
+o `Dockerfile` e o `docker-compose.yml` foram validados por sintaxe e
+caminhos, mas rode `docker compose up --build` numa máquina com Docker
+antes de confiar nele.
+
+## Backup e restauração
+
+Cópia consistente da base SQLite (usa o `backup` online do sqlite3 —
+funciona mesmo com a base em uso) e restauração com a base atual
+preservada como `.bak` antes de substituir:
+
+```bash
+# backup
+python -m case_novo_ambiente backup --base precos.db --saida backup.db
+
+# restaurar (pede confirmação; use --sim para pular o prompt)
+python -m case_novo_ambiente restaurar --backup backup.db --base precos.db
+python -m case_novo_ambiente restaurar --backup backup.db \
+    --base precos.db --sim
+```
+
+A restauração valida o arquivo antes de tocar na base: um backup
+corrompido ou que não seja SQLite é rejeitado e a base atual não muda.
+Depois de restaurar um backup antigo, a reversão por versão continua
+funcionando — a trilha de versões vem junto com o arquivo.
+
 ## Testes
 
 ```bash
 .venv/bin/python -m unittest discover -s tests
 ```
 
-125 testes, incluindo: pipeline do PDF (105/24/9), ingestão de XLSX/CSV/
+154 testes, incluindo: pipeline do PDF (105/24/9), ingestão de XLSX/CSV/
 DOCX, correspondência ("Sofá 3 lugares" ~= "Sofa 3 lug." ~= "Sofá de 3
 lugares"), regras (outlier JAT-02, correção CAM-01, sem preço em branco),
 publicação/reversão/auditoria, parser de OCR genérico (p. 5 → 7 linhas;
@@ -349,7 +467,14 @@ com servidor HTTP de verdade) e, da Fase 3: correção pós-OCR ("Freij6" →
 vezes, preço por data, migração de base antiga), perfis de fornecedor
 (ciclo processar duas vezes, correspondência pelo perfil), sessões web
 (2 uploads simultâneos, decisões sem vazar, persistência em disco) e
-painel de monitoramento (por fornecedor, por período, alertas).
+painel de monitoramento (por fornecedor, por período, alertas). Da
+Fase 4: validação de preço contra o histórico (dígito trocado
+sinalizado, reajuste legítimo não), autenticação (login certo/errado,
+expiração do token, acesso negado sem login, expiração das sessões de
+tabela), payload completo da API (versão, fornecedor, tabela, quem
+publicou — guardado e exibido pelo ERP) e backup/restauração (ida e
+volta com 2 versões, `.bak` preservado, reversão funcionando depois da
+restauração, arquivo inválido rejeitado).
 
 ## Protótipo original vs. software completo
 
@@ -368,6 +493,11 @@ painel de monitoramento (por fornecedor, por período, alertas).
 | Vigência no ERP | — | preço vigente por data; ALE-65 duas vezes (promo + cheio) |
 | Correção pós-OCR | — | "Freij6" → "Freijó" contra o catálogo; ambíguo vai para a conferência |
 | Perfis de fornecedor | — | formato lembrado em JSON; correspondências reaproveitadas |
+| Validação contra o histórico | — | preço fora do padrão (±30% do último publicado) vira exceção |
+| Autenticação na web | — | login (env/arquivo/args), token de 8h, sessões de tabela expiram em 7 dias |
+| Payload da API | — | versão, fornecedor, tabela, data/hora, quem publicou; ERP guarda e exibe |
+| Backup/restauração | — | cópia consistente, restauração com `.bak`, reversão continua valendo |
+| Docker | — | `docker compose up` sobe web + ERP com volume para a base e as sessões |
 
 A lógica de extração do protótipo foi reaproveitada (não reescrita): o
 parser de grade por posição das colunas, o mecanismo de "variação
@@ -405,9 +535,26 @@ centavos e o OCR com coordenadas. Duas melhorias em relação a ele:
   Ele guarda cada preço com a sua vigência e responde o preço de uma
   data, mas só sabe a vigência quando a linha publicada a traz — nas
   linhas de grade (p. 2–3) a vigência é a da tabela inteira.
+- **A correção pós-OCR não toca em preços, mas a validação contra o
+  histórico agora pega o dígito trocado.** Se o OCR ler R$ 13.890,00
+  como R$ 1.389,00 e já houver um preço publicado para o mesmo produto,
+  a linha vai para a conferência como "Preço fora do padrão
+  (histórico)". Sem histórico (primeira tabela de um produto), não há o
+  que comparar — e um reajuste real maior que ±30% também cai na
+  conferência, por desenho (é só aprovar).
+- **A interface web pede login, mas o padrão é `demo`/`demo`.** Troque
+  as credenciais antes de expor a porta (`CASE_WEB_USUARIO` /
+  `CASE_WEB_SENHA`, arquivo `--credenciais` ou `--usuario`/`--senha`).
+  Não há papéis/permissões (todo usuário logado vê todas as sessões) e
+  os tokens vivem só na memória do processo — reiniciar o servidor
+  desloga todo mundo. É endurecimento para demonstração, não um sistema
+  de contas multiusuário.
+- **O build do Docker não foi testado** nesta máquina (o Docker não
+  está instalado aqui). O `Dockerfile` e o `docker-compose.yml` foram
+  validados por sintaxe e caminhos, mas precisam de um `docker compose
+  up --build` de verdade antes de confiar neles.
 - **A interface web atende uma tabela por sessão, e as sessões vivem no
-  disco do servidor.** Não há login nem expiração: qualquer um com
-  acesso ao `localhost` vê todas as sessões. É demonstração, não
-  produção.
+  disco do servidor.** Sessões sem atividade por 7 dias são removidas ao
+  iniciar o servidor.
 - **O catálogo de exemplo tem 24 produtos** (os do PDF). Em produção, o
   catálogo vem do cadastro real da empresa (o formato JSON é o mesmo).

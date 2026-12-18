@@ -14,8 +14,9 @@ validado por regex antes de qualquer acesso ao disco.
 import json
 import re
 import secrets
+import shutil
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ID_RE = re.compile(r'^[0-9a-f]{12}$')
@@ -23,6 +24,8 @@ ID_RE = re.compile(r'^[0-9a-f]{12}$')
 STATUS_PROCESSADA = 'processada'
 STATUS_EM_CONFERENCIA = 'em conferência'
 STATUS_PUBLICADA = 'publicada'
+
+EXPIRACAO_SESSOES_DIAS = 7
 
 
 def _agora():
@@ -44,6 +47,7 @@ class Sessao:
     status: str = STATUS_PROCESSADA
     ultima_publicacao: dict = field(default=None)
     erro: str = ''
+    ultima_atividade: str = ''
 
     def para_dict(self):
         return asdict(self)
@@ -58,7 +62,9 @@ class Sessao:
             numero=d.get('numero', ''),
             status=d.get('status', STATUS_PROCESSADA),
             ultima_publicacao=d.get('ultima_publicacao'),
-            erro=d.get('erro', ''))
+            erro=d.get('erro', ''),
+            ultima_atividade=d.get('ultima_atividade')
+                           or d.get('recebido_em', ''))
 
 
 class GerenciadorSessoes:
@@ -76,10 +82,36 @@ class GerenciadorSessoes:
 
     def criar(self, nome_arquivo):
         sessao = Sessao(id=novo_id(), arquivo=nome_arquivo,
-                        recebido_em=_agora())
+                        recebido_em=_agora(), ultima_atividade=_agora())
         self.diretorio_da(sessao.id).mkdir(parents=True, exist_ok=True)
         self.salvar(sessao)
         return sessao
+
+    def tocar(self, sessao):
+        """Marca a atividade da sessão como agora (decisão, publicação)."""
+        sessao.ultima_atividade = _agora()
+        self.salvar(sessao)
+        return sessao
+
+    def limpar_expiradas(self, dias=EXPIRACAO_SESSOES_DIAS):
+        """Remove as sessões sem atividade há mais de ``dias``.
+
+        Devolve quantas foram removidas. Sessões sem data de atividade
+        registrada (formato antigo) usam o recebimento como referência.
+        """
+        limite = datetime.now() - timedelta(days=dias)
+        removidas = 0
+        for sessao in self.listar():
+            ref = sessao.ultima_atividade or sessao.recebido_em
+            try:
+                quando = datetime.strptime(ref, '%Y-%m-%d %H:%M:%S')
+            except (ValueError, TypeError):
+                continue
+            if quando < limite:
+                shutil.rmtree(self.diretorio_da(sessao.id),
+                              ignore_errors=True)
+                removidas += 1
+        return removidas
 
     def salvar(self, sessao):
         caminho = self.diretorio_da(sessao.id) / 'sessao.json'

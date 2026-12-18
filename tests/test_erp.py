@@ -185,5 +185,50 @@ class TestERPVigencia(unittest.TestCase):
             erp.close()
 
 
+class TestPayloadCompleto(unittest.TestCase):
+    """O POST da publicação leva versão, fornecedor, tabela, data/hora e
+    quem publicou — e o ERP guarda e exibe esses campos."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.erp = ERP(str(Path(cls.tmp.name) / 'erp.db'))
+        cls.servidor = ThreadingHTTPServer(('127.0.0.1', 0),
+                                           criar_handler(cls.erp))
+        cls.porta = cls.servidor.server_address[1]
+        cls.thread = threading.Thread(target=cls.servidor.serve_forever,
+                                      daemon=True)
+        cls.thread.start()
+        cls.base = f'http://127.0.0.1:{cls.porta}'
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.servidor.shutdown()
+        cls.servidor.server_close()
+        cls.erp.close()
+        cls.tmp.cleanup()
+
+    def test_post_com_metadados(self):
+        linhas = [LinhaPreco(codigo=d['codigo'], produto=d['produto'],
+                              variacao=d['variacao'], preco=d['preco'])
+                   for d in LINHAS]
+        status, corpo = post_para_api(
+            linhas, self.base + '/api/precos', versao=3,
+            fornecedor='Oficina Modelo Móveis', tabela_n='27',
+            criado_por='eric')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(corpo)['recebidas'], 2)
+        precos = [p for p in self.erp.listar_precos()
+                  if p['codigo'] == 'A-01']
+        self.assertEqual(len(precos), 2)
+        self.assertEqual(precos[0]['versao'], 3)
+        self.assertEqual(precos[0]['fornecedor'], 'Oficina Modelo Móveis')
+        self.assertEqual(precos[0]['tabela_n'], '27')
+        self.assertEqual(precos[0]['publicado_por'], 'eric')
+        html = urllib.request.urlopen(self.base + '/').read().decode('utf-8')
+        self.assertIn('eric', html)
+        self.assertIn('tabela 27', html)
+
+
 if __name__ == '__main__':
     unittest.main()

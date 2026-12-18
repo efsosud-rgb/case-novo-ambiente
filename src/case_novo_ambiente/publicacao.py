@@ -41,15 +41,24 @@ def exportar_csv(linhas, caminho):
     return Path(caminho)
 
 
-def post_para_api(linhas, endpoint, token=None, timeout=30):
+def post_para_api(linhas, endpoint, token=None, timeout=30, versao=None,
+                  fornecedor='', tabela_n='', criado_por=''):
     """Envia as linhas aprovadas para a API do ERP.
 
-    POST {endpoint} com JSON: {"versao": <n>, "linhas": [...]}.
-    O token vai no header Authorization (Bearer) quando informado.
-    Devolve (status_http, corpo). Levanta URLError se o endpoint não responde.
+    POST {endpoint} com JSON: {"versao", "fornecedor", "tabela_n",
+    "publicado_em", "publicado_por", "linhas": [...]}. O token vai no
+    header Authorization (Bearer) quando informado. Devolve
+    (status_http, corpo). Levanta URLError se o endpoint não responde.
     """
-    corpo = json.dumps({'linhas': [ln.para_dict() for ln in linhas]},
-                       ensure_ascii=False).encode('utf-8')
+    from datetime import datetime
+    corpo = json.dumps({
+        'versao': versao,
+        'fornecedor': fornecedor,
+        'tabela_n': tabela_n,
+        'publicado_em': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'publicado_por': criado_por,
+        'linhas': [ln.para_dict() for ln in linhas],
+    }, ensure_ascii=False).encode('utf-8')
     req = urllib.request.Request(endpoint, data=corpo, method='POST')
     req.add_header('Content-Type', 'application/json')
     if token:
@@ -104,7 +113,10 @@ def publicar(linhas_aprovadas, conn, arquivo_origem='', tabela_n='',
         pub.exportacoes += [str(j), str(c)]
     if api_endpoint:
         try:
-            status, corpo = post_para_api(linhas_aprovadas, api_endpoint, api_token)
+            status, corpo = post_para_api(
+                linhas_aprovadas, api_endpoint, api_token,
+                versao=versao, fornecedor=fornecedor, tabela_n=tabela_n,
+                criado_por=criado_por)
             pub.exportacoes.append(f'API {api_endpoint}: HTTP {status}')
             mod_auditoria.registrar(
                 conn, 'publicacao_api',
